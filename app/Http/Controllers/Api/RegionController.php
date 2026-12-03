@@ -120,6 +120,66 @@ class RegionController extends Controller
         ]);
     }
 
+    public function search(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'q' => ['required', 'string', 'min:2', 'max:255'],
+        ]);
+        $query = trim($validated['q']);
+        $searchQuery = preg_match('/(?:^|,)\s*indonesia$/i', $query)
+            ? $query
+            : $query.', Indonesia';
+        $cacheKey = 'geo_search_'.md5(mb_strtolower($searchQuery));
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached)) {
+            return response()->json(['data' => $cached]);
+        }
+
+        $photon = $this->geocodingProviderGetJson(
+            'photon',
+            rtrim(config('services.geocoding.photon_url'), '/').'/api/',
+            [
+                'q' => $searchQuery,
+                'limit' => 10,
+                'lang' => 'id',
+            ]
+        );
+        $providerAvailable = $photon !== null;
+        $results = $this->findPhotonForwardResults($photon, $searchQuery);
+
+        if ($results === []) {
+            $nominatim = $this->geocodingProviderGetJson(
+                'nominatim',
+                rtrim(config('services.geocoding.nominatim_url'), '/').'/search',
+                [
+                    'format' => 'jsonv2',
+                    'addressdetails' => 1,
+                    'countrycodes' => 'id',
+                    'limit' => 10,
+                    'q' => $searchQuery,
+                ]
+            );
+            $providerAvailable = $providerAvailable || $nominatim !== null;
+            $results = $this->findNominatimForwardResults($nominatim, $searchQuery);
+        }
+
+        $results = $this->deduplicateLocationResults($results);
+        if (! $providerAvailable) {
+            return $this->geocodingUnavailableResponse();
+        }
+
+        Cache::put(
+            $cacheKey,
+            $results,
+            $results === [] ? now()->addMinutes(10) : now()->addDays(7)
+        );
+
+        return response()->json([
+            'data' => $results,
+            'message' => $results === [] ? 'Lokasi tidak ditemukan di Indonesia.' : null,
+        ]);
+    }
+
     public function reverseGeocode(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -250,6 +310,164 @@ class RegionController extends Controller
             $coordinates[0] ?? null,
             $properties['name'] ?? $query
         );
+    }
+
+    private function findNominatimForwardResults(?array $data, string $query): array
+    {
+        return collect($data ?? [])
+            ->map(function ($location) use ($query): ?array {
+                if (! is_array($location)) {
+                    return null;
+                }
+
+                $result = $this->coordinateResult(
+                    $location['lat'] ?? null,
+                    $location['lon'] ?? null,
+                    $location['display_name'] ?? $query
+                );
+                if ($result === null) {
+                    return null;
+                }
+
+                $address = is_array($location['address'] ?? null) ? $location['address'] : [];
+
+                return array_merge($result, [
+                    'province' => $this->firstStringValue($address, ['state', 'region', 'province']),
+                    'regency' => $this->firstStringValue($address, [
+                        'city', 'county', 'municipality', 'state_district', 'town', 'regency',
+                    ]),
+                    'district' => $this->firstStringValue($address, [
+                        'city_district', 'district', 'subdistrict', 'borough', 'suburb',
+                    ]),
+                    'village' => $this->firstStringValue($address, [
+                        'village', 'neighbourhood', 'quarter', 'hamlet', 'residential',
+                    ]),
+                    'address' => $result['display_name'],
+                ]);
+            })
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    private function findPhotonForwardResults(?array $data, string $query): array
+    {
+        return collect($data['features'] ?? [])
+            ->map(function ($feature) use ($query): ?array {
+                if (! is_array($feature)) {
+                    return null;
+                }
+
+                $properties = is_array($feature['properties'] ?? null) ? $feature['properties'] : [];
+                $coordinates = $feature['geometry']['coordinates'] ?? null;
+                if (! is_array($coordinates) || count($coordinates) < 2) {
+                    return null;
+                }
+                if (! $this->isIndonesianPhotonResult(
+                    $properties,
+                    $query,
+                    $coordinates[1] ?? null,
+                    $coordinates[0] ?? null
+                )) {
+                    return null;
+                }
+
+                $streetAddress = implode(' ', array_filter([
+                    $this->firstStringValue($properties, ['housenumber']),
+                    $this->firstStringValue($properties, ['street']),
+                ]));
+                $addressParts = array_filter([
+                    $this->firstStringValue($properties, ['name']),
+                    $streetAddress,
+                    $this->firstStringValue($properties, ['district']),
+                    $this->firstStringValue($properties, ['suburb']),
+                    $this->firstStringValue($properties, ['city', 'county', 'municipality']),
+                    $this->firstStringValue($properties, ['state']),
+                    $this->firstStringValue($properties, ['country']),
+                ]);
+                $displayName = implode(', ', array_values(array_unique($addressParts)));
+                $result = $this->coordinateResult(
+                    $coordinates[1] ?? null,
+                    $coordinates[0] ?? null,
+                    $displayName !== '' ? $displayName : $query
+                );
+                if ($result === null) {
+                    return null;
+                }
+
+                return array_merge($result, [
+                    'province' => $this->firstStringValue($properties, ['state', 'region']),
+                    'regency' => $this->firstStringValue($properties, [
+                        'city', 'county', 'municipality', 'state_district', 'town',
+                    ]),
+                    'district' => $this->firstStringValue($properties, [
+                        'district', 'city_district', 'subdistrict', 'borough',
+                    ]),
+                    'village' => $this->firstStringValue($properties, [
+                        'locality', 'neighbourhood', 'village', 'hamlet', 'suburb',
+                    ]),
+                    'address' => $result['display_name'],
+                ]);
+            })
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    private function isIndonesianPhotonResult(
+        array $properties,
+        string $query,
+        mixed $latitude,
+        mixed $longitude
+    ): bool {
+        $country = mb_strtolower($this->firstStringValue($properties, ['country']));
+        if ($country !== '') {
+            return in_array($country, ['indonesia', 'republic of indonesia', 'republik indonesia', 'id'], true);
+        }
+
+        return preg_match('/(?:^|,)\s*indonesia$/i', $query) === 1
+            && is_numeric($latitude)
+            && is_numeric($longitude)
+            && (float) $latitude >= -11.1
+            && (float) $latitude <= 6.3
+            && (float) $longitude >= 94.5
+            && (float) $longitude <= 141.2;
+    }
+
+    private function firstStringValue(array $values, array $keys): string
+    {
+        foreach ($keys as $key) {
+            $value = $values[$key] ?? null;
+            if (is_string($value) && trim($value) !== '') {
+                return trim($value);
+            }
+        }
+
+        return '';
+    }
+
+    private function deduplicateLocationResults(array $results): array
+    {
+        $unique = [];
+        $seenCoordinates = [];
+        $seenDisplayNames = [];
+
+        foreach ($results as $result) {
+            $coordinateKey = number_format($result['lat'], 5, '.', '').':'.number_format($result['lng'], 5, '.', '');
+            $displayName = mb_strtolower(trim((string) ($result['display_name'] ?? '')));
+            $displayName = preg_replace('/\s+/u', ' ', $displayName) ?? $displayName;
+            if (isset($seenCoordinates[$coordinateKey]) || ($displayName !== '' && isset($seenDisplayNames[$displayName]))) {
+                continue;
+            }
+
+            $seenCoordinates[$coordinateKey] = true;
+            if ($displayName !== '') {
+                $seenDisplayNames[$displayName] = true;
+            }
+            $unique[] = $result;
+        }
+
+        return array_slice($unique, 0, 10);
     }
 
     private function findPhotonReverseResult(?array $data): ?array

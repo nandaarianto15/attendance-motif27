@@ -36,14 +36,14 @@ export const SearchableRegionSelect: React.FC<SearchableRegionSelectProps> = ({
   const wrapperRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const handleOutside = (e: MouseEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+    const handleOutside = (event: PointerEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
         setOpen(false);
         setQuery('');
       }
     };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    document.addEventListener('pointerdown', handleOutside);
+    return () => document.removeEventListener('pointerdown', handleOutside);
   }, []);
 
   const filtered = query.trim()
@@ -72,6 +72,14 @@ export const SearchableRegionSelect: React.FC<SearchableRegionSelectProps> = ({
             setQuery(val);
             onTextChange?.(val);
             if (!open) setOpen(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && open) {
+              event.preventDefault();
+              event.stopPropagation();
+              setQuery('');
+              setOpen(false);
+            }
           }}
           placeholder={disabled ? 'Pilih wilayah di atas dahulu' : placeholder}
           className="h-10 w-full rounded-xl border border-zinc-200 bg-white py-2 pl-3 pr-14 text-sm text-zinc-900 focus:border-red-500 focus:outline-none disabled:bg-zinc-100 disabled:text-zinc-400"

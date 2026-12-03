@@ -27,6 +27,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/regions/regencies/{provinceId}', [RegionController::class, 'regencies']);
     Route::get('/regions/districts/{regencyId}', [RegionController::class, 'districts']);
     Route::get('/regions/villages/{districtId}', [RegionController::class, 'villages']);
+    Route::get('/regions/search', [RegionController::class, 'search']);
     Route::get('/regions/geocode', [RegionController::class, 'geocode']);
     Route::get('/regions/reverse-geocode', [RegionController::class, 'reverseGeocode']);
 

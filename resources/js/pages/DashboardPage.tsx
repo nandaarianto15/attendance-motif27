@@ -359,6 +359,7 @@ export const DashboardPage: React.FC = () => {
                           startTime={ev.start_time}
                           endTime={ev.end_time}
                           status={ev.status}
+                          showSeconds
                         />
                       </div>
                       <p className="mt-1 truncate text-sm font-semibold text-zinc-900">{ev.name}</p>

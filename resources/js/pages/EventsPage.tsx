@@ -8,6 +8,7 @@ import {
   Edit3,
   Eye,
   List,
+  Loader2,
   MapPin,
   Plus,
   RotateCcw,
@@ -58,6 +59,17 @@ const emptyForm = {
   personnel: [] as EventPersonnel[],
 };
 
+interface LocationSuggestion {
+  lat: number;
+  lng: number;
+  display_name: string;
+  province: string;
+  regency: string;
+  district: string;
+  village: string;
+  address: string;
+}
+
 export const EventsPage: React.FC = () => {
   const { hasPermission } = useAuth();
   const { showToast } = useToast();
@@ -84,8 +96,92 @@ export const EventsPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [geocodingAddress, setGeocodingAddress] = useState(false);
   const regionGeocodeControllerRef = useRef<AbortController | null>(null);
+  const [mapLocationSearch, setMapLocationSearch] = useState('');
+  const [mapLocationSuggestions, setMapLocationSuggestions] = useState<LocationSuggestion[]>([]);
+  const [mapLocationSearchOpen, setMapLocationSearchOpen] = useState(false);
+  const [mapLocationSearchLoading, setMapLocationSearchLoading] = useState(false);
+  const [mapLocationSearchError, setMapLocationSearchError] = useState('');
+  const [mapLocationResolving, setMapLocationResolving] = useState(false);
+  const mapLocationSearchRef = useRef<HTMLDivElement | null>(null);
+  const mapLocationSearchControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => regionGeocodeControllerRef.current?.abort(), []);
+
+  useEffect(() => {
+    const query = mapLocationSearch.trim();
+    mapLocationSearchControllerRef.current?.abort();
+
+    if (!modalOpen || query.length < 2) {
+      mapLocationSearchControllerRef.current = null;
+      setMapLocationSuggestions([]);
+      setMapLocationSearchLoading(false);
+      setMapLocationSearchError('');
+      return;
+    }
+
+    const controller = new AbortController();
+    mapLocationSearchControllerRef.current = controller;
+    setMapLocationSuggestions([]);
+    setMapLocationSearchError('');
+
+    const timeout = window.setTimeout(async () => {
+      setMapLocationSearchLoading(true);
+      try {
+        const res = await api.get<{ data?: LocationSuggestion[]; message?: string }>('/regions/search', {
+          params: { q: query },
+          signal: controller.signal,
+        });
+        const suggestions = (res.data?.data ?? []).filter(
+          (result) =>
+            Number.isFinite(result.lat) &&
+            Number.isFinite(result.lng) &&
+            typeof result.display_name === 'string' &&
+            result.display_name.trim() !== ''
+        );
+
+        if (mapLocationSearchControllerRef.current === controller) {
+          setMapLocationSuggestions(suggestions);
+          if (suggestions.length === 0) {
+            setMapLocationSearchError(res.data?.message || 'Lokasi tidak ditemukan. Coba tambahkan nama kota atau provinsi.');
+          }
+        }
+      } catch (error) {
+        if (axios.isCancel(error)) return;
+
+        if (mapLocationSearchControllerRef.current === controller) {
+          setMapLocationSearchError(
+            axios.isAxiosError<{ message?: string }>(error)
+              ? error.response?.data?.message || 'Pencarian lokasi tidak dapat dihubungi.'
+              : 'Terjadi kesalahan saat mencari lokasi.'
+          );
+        }
+      } finally {
+        if (mapLocationSearchControllerRef.current === controller) {
+          mapLocationSearchControllerRef.current = null;
+          setMapLocationSearchLoading(false);
+        }
+      }
+    }, 500);
+
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+      if (mapLocationSearchControllerRef.current === controller) {
+        mapLocationSearchControllerRef.current = null;
+      }
+    };
+  }, [mapLocationSearch, modalOpen]);
+
+  useEffect(() => {
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      if (mapLocationSearchRef.current && !mapLocationSearchRef.current.contains(event.target as Node)) {
+        setMapLocationSearchOpen(false);
+      }
+    };
+
+    document.addEventListener('pointerdown', handleOutsidePointerDown);
+    return () => document.removeEventListener('pointerdown', handleOutsidePointerDown);
+  }, []);
 
   // Detail Modal
   const [detailEvent, setDetailEvent] = useState<RoadshowEvent | null>(null);
@@ -349,6 +445,8 @@ export const EventsPage: React.FC = () => {
     setRegencies([]);
     setDistricts([]);
     setVillages([]);
+    setMapLocationSearch('');
+    setMapLocationSearchOpen(false);
     setForm({ ...emptyForm, event_date: todayStr(), personnel: [] });
     fetchProvinces();
     setModalOpen(true);
@@ -356,6 +454,8 @@ export const EventsPage: React.FC = () => {
 
   const openEdit = (ev: RoadshowEvent) => {
     setEditingEvent(ev);
+    setMapLocationSearch('');
+    setMapLocationSearchOpen(false);
     setForm({
       name: ev.name,
       event_date: ev.event_date,
@@ -449,6 +549,79 @@ export const EventsPage: React.FC = () => {
       village_id: matchedVil?.id || '',
       address: addr.address || '',
     }));
+  };
+
+  const selectMapLocation = async (suggestion: LocationSuggestion) => {
+    cancelRegionGeocode();
+    setForm((prev) => ({
+      ...prev,
+      latitude: suggestion.lat,
+      longitude: suggestion.lng,
+      address: suggestion.address || suggestion.display_name,
+    }));
+    setMapLocationSuggestions([]);
+    setMapLocationSearchOpen(false);
+    setMapLocationResolving(true);
+
+    let resolvedAddress: ReverseGeocodeAddress = {
+      province: suggestion.province,
+      regency: suggestion.regency,
+      district: suggestion.district,
+      village: suggestion.village,
+      address: suggestion.address || suggestion.display_name,
+    };
+
+    try {
+      const missingRegionFields = [
+        resolvedAddress.province,
+        resolvedAddress.regency,
+        resolvedAddress.district,
+        resolvedAddress.village,
+      ].some((value) => !value?.trim());
+
+      if (missingRegionFields) {
+        let reverseGeocodeError = '';
+        try {
+          const res = await api.get<{ data?: ReverseGeocodeAddress | null }>('/regions/reverse-geocode', {
+            params: { lat: suggestion.lat, lng: suggestion.lng },
+          });
+          const reverseAddress = res.data?.data;
+          if (reverseAddress) {
+            resolvedAddress = {
+              province: reverseAddress.province || resolvedAddress.province,
+              regency: reverseAddress.regency || resolvedAddress.regency,
+              district: reverseAddress.district || resolvedAddress.district,
+              village: reverseAddress.village || resolvedAddress.village,
+              address: resolvedAddress.address || reverseAddress.address,
+            };
+          } else {
+            reverseGeocodeError = 'Alamat wilayah tidak ditemukan untuk koordinat tersebut.';
+          }
+        } catch (error) {
+          reverseGeocodeError = axios.isAxiosError<{ message?: string }>(error)
+            ? error.response?.data?.message || 'Layanan reverse geocoding tidak tersedia.'
+            : 'Terjadi kesalahan saat menyinkronkan wilayah.';
+        }
+
+        const stillMissingRegionFields = [
+          resolvedAddress.province,
+          resolvedAddress.regency,
+          resolvedAddress.district,
+          resolvedAddress.village,
+        ].some((value) => !value?.trim());
+        if (stillMissingRegionFields) {
+          showToast(
+            'warning',
+            'Wilayah Belum Lengkap',
+            `${reverseGeocodeError || 'Sebagian informasi wilayah tidak tersedia.'} Periksa kembali field wilayah sebelum menyimpan.`
+          );
+        }
+      }
+
+      await handleAddressResolved(resolvedAddress);
+    } finally {
+      setMapLocationResolving(false);
+    }
   };
 
   const addCustomPersonnel = () => {
@@ -723,6 +896,7 @@ export const EventsPage: React.FC = () => {
                         startTime={ev.start_time}
                         endTime={ev.end_time}
                         status={ev.status}
+                        showSeconds
                       />
                     </div>
                   </div>
@@ -769,6 +943,7 @@ export const EventsPage: React.FC = () => {
                           startTime={ev.start_time}
                           endTime={ev.end_time}
                           status={ev.status}
+                          showSeconds
                         />
                       </div>
                     </td>
@@ -978,6 +1153,77 @@ export const EventsPage: React.FC = () => {
           {/* Interactive Leaflet Map with Reverse Geocoding */}
           <div>
             <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Map Lokasi Event (Indonesia)</label>
+            <div ref={mapLocationSearchRef} className="relative z-10 mb-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                <input
+                  type="search"
+                  role="combobox"
+                  aria-label="Cari lokasi event"
+                  disabled={mapLocationResolving}
+                  aria-expanded={
+                    mapLocationSearchOpen &&
+                    (mapLocationSearchLoading || mapLocationSearchError !== '' || mapLocationSuggestions.length > 0)
+                  }
+                  aria-autocomplete="list"
+                  aria-controls="roadshow-location-suggestions"
+                  value={mapLocationSearch}
+                  onFocus={() => setMapLocationSearchOpen(true)}
+                  onChange={(event) => {
+                    setMapLocationSearch(event.target.value);
+                    setMapLocationSearchOpen(true);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && mapLocationSearchOpen) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setMapLocationSearchOpen(false);
+                    }
+                  }}
+                  placeholder="Cari alamat, tempat, atau nama lokasi di Indonesia..."
+                  className="h-10 w-full rounded-xl border border-zinc-200 bg-white py-2 pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-red-500 focus:outline-none disabled:bg-zinc-100"
+                />
+              </div>
+              {mapLocationSearchOpen &&
+                (mapLocationSearchLoading || mapLocationSearchError || mapLocationSuggestions.length > 0) && (
+                  <div
+                    id="roadshow-location-suggestions"
+                    role="listbox"
+                    className="absolute inset-x-0 top-full z-50 mt-1 max-h-56 overflow-y-auto rounded-xl border border-zinc-200 bg-white py-1 shadow-xl"
+                  >
+                    {mapLocationSearchLoading && (
+                      <div className="flex items-center gap-2 px-3 py-2.5 text-xs text-zinc-500">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-red-600" />
+                        Mencari lokasi...
+                      </div>
+                    )}
+                    {mapLocationSuggestions.map((suggestion) => (
+                      <button
+                        key={`${suggestion.lat}-${suggestion.lng}`}
+                        type="button"
+                        disabled={mapLocationResolving}
+                        role="option"
+                        aria-selected={false}
+                        onClick={() => selectMapLocation(suggestion)}
+                        className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left text-sm text-zinc-700 transition-colors hover:bg-red-50 hover:text-red-700"
+                      >
+                        <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                        <span className="min-w-0 break-words">{suggestion.display_name}</span>
+                      </button>
+                    ))}
+                    {mapLocationSearchError && (
+                      <p role="status" className="px-3 py-2.5 text-xs text-zinc-500">
+                        {mapLocationSearchError}
+                      </p>
+                    )}
+                  </div>
+                )}
+              {mapLocationResolving && (
+                <p role="status" className="mt-1.5 text-xs text-zinc-500">
+                  Menyinkronkan alamat dan wilayah dari titik yang dipilih...
+                </p>
+              )}
+            </div>
             <LeafletMapPicker
               latitude={form.latitude}
               longitude={form.longitude}
@@ -1349,6 +1595,7 @@ export const EventsPage: React.FC = () => {
                     startTime={detailEvent.start_time}
                     endTime={detailEvent.end_time}
                     status={detailEvent.status}
+                    showSeconds
                   />
                 </div>
               </div>

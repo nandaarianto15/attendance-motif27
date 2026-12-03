@@ -72,8 +72,9 @@ export const EventCountdown: React.FC<EventCountdownProps> = ({
   const totalSeconds = Math.floor(diffMs / 1000);
   const hoursTotal = Math.floor(totalSeconds / 3600);
 
-  if (hoursTotal >= 24) {
-    const days = Math.floor(hoursTotal / 24);
+  const days = Math.floor(hoursTotal / 24);
+
+  if (hoursTotal >= 24 && !showSeconds) {
     const remHours = hoursTotal % 24;
     return (
       <span className="inline-flex items-center gap-1 rounded-lg bg-orange-50 border border-orange-200 px-2 py-0.5 text-[11px] font-semibold text-orange-700">
@@ -83,14 +84,16 @@ export const EventCountdown: React.FC<EventCountdownProps> = ({
     );
   }
 
-  const hh = String(hoursTotal).padStart(2, '0');
+  const hh = String(showSeconds ? hoursTotal % 24 : hoursTotal).padStart(2, '0');
   const mm = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
   const ss = String(totalSeconds % 60).padStart(2, '0');
 
   return (
     <span className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2 py-0.5 text-[11px] font-mono font-bold text-white shadow-xs">
       <Clock className="h-3 w-3" />
+      {showSeconds && days > 0 ? `${days} hari ` : ''}
       {hh}:{mm}{showSeconds ? `:${ss}` : ''}
+      {showSeconds && days > 0 ? ' lagi' : ''}
     </span>
   );
 };
