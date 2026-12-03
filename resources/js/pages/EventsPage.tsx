@@ -23,7 +23,9 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { EventCountdown } from '@/components/ui/EventCountdown';
 import { LeafletMapPicker, ReverseGeocodeAddress } from '@/components/map/LeafletMapPicker';
+import { RegionOption, SearchableRegionSelect } from '@/components/ui/SearchableRegionSelect';
 
 const ROLES = ['PIC', 'Sales', 'Mekanik', 'Player', 'Singer', 'Crew'];
 const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -37,9 +39,13 @@ const emptyForm = {
   dealer_id: '' as string | number,
   area: '',
   province: '',
+  province_id: '',
   regency: '',
+  regency_id: '',
   district: '',
+  district_id: '',
   village: '',
+  village_id: '',
   location_name: '',
   address: '',
   latitude: null as number | null,
@@ -85,6 +91,127 @@ export const EventsPage: React.FC = () => {
   const [customPersonRole, setCustomPersonRole] = useState('Sales');
   const [customPersonPhone, setCustomPersonPhone] = useState('');
 
+  // Indonesian Region Dependent Dropdowns
+  const [provinces, setProvinces] = useState<RegionOption[]>([]);
+  const [regencies, setRegencies] = useState<RegionOption[]>([]);
+  const [districts, setDistricts] = useState<RegionOption[]>([]);
+  const [villages, setVillages] = useState<RegionOption[]>([]);
+  const [loadingRegions, setLoadingRegions] = useState({
+    provinces: false,
+    regencies: false,
+    districts: false,
+    villages: false,
+  });
+
+  const normalizeRegion = (str: string) =>
+    str
+      .toLowerCase()
+      .replace(/^(provinsi|kabupaten|kab\.|kota|kecamatan|kec\.|kelurahan|kel\.|desa)\s+/i, '')
+      .trim();
+
+  const findBestMatch = (options: RegionOption[], target?: string): RegionOption | undefined => {
+    if (!target || options.length === 0) return undefined;
+    const normTarget = normalizeRegion(target);
+    return (
+      options.find((o) => normalizeRegion(o.name) === normTarget) ||
+      options.find((o) => normalizeRegion(o.name).includes(normTarget) || normTarget.includes(normalizeRegion(o.name)))
+    );
+  };
+
+  const fetchProvinces = async (): Promise<RegionOption[]> => {
+    if (provinces.length > 0) return provinces;
+    setLoadingRegions((prev) => ({ ...prev, provinces: true }));
+    try {
+      const res = await api.get('/regions/provinces');
+      const list: RegionOption[] = res.data.data || [];
+      setProvinces(list);
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setLoadingRegions((prev) => ({ ...prev, provinces: false }));
+    }
+  };
+
+  const fetchRegencies = async (provinceId: string): Promise<RegionOption[]> => {
+    if (!provinceId) {
+      setRegencies([]);
+      return [];
+    }
+    setLoadingRegions((prev) => ({ ...prev, regencies: true }));
+    try {
+      const res = await api.get(`/regions/regencies/${provinceId}`);
+      const list: RegionOption[] = res.data.data || [];
+      setRegencies(list);
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setLoadingRegions((prev) => ({ ...prev, regencies: false }));
+    }
+  };
+
+  const fetchDistricts = async (regencyId: string): Promise<RegionOption[]> => {
+    if (!regencyId) {
+      setDistricts([]);
+      return [];
+    }
+    setLoadingRegions((prev) => ({ ...prev, districts: true }));
+    try {
+      const res = await api.get(`/regions/districts/${regencyId}`);
+      const list: RegionOption[] = res.data.data || [];
+      setDistricts(list);
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setLoadingRegions((prev) => ({ ...prev, districts: false }));
+    }
+  };
+
+  const fetchVillages = async (districtId: string): Promise<RegionOption[]> => {
+    if (!districtId) {
+      setVillages([]);
+      return [];
+    }
+    setLoadingRegions((prev) => ({ ...prev, villages: true }));
+    try {
+      const res = await api.get(`/regions/villages/${districtId}`);
+      const list: RegionOption[] = res.data.data || [];
+      setVillages(list);
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setLoadingRegions((prev) => ({ ...prev, villages: false }));
+    }
+  };
+
+  const geocodeRegionToMap = async (parts: string[]) => {
+    const clean = parts.filter(Boolean);
+    if (clean.length === 0) return;
+    const primary = clean.join(', ') + ', Indonesia';
+    const fallback1 = clean.slice(1).join(', ') + (clean.length > 1 ? ', Indonesia' : '');
+    const fallback2 = clean[clean.length - 1] + ', Indonesia';
+
+    try {
+      const res = await api.get('/regions/geocode', {
+        params: { q: primary, fallback_q: fallback1, fallback_q2: fallback2 },
+      });
+      const hit = res.data?.data;
+      if (hit?.lat && hit?.lng) {
+        setForm((prev) => ({
+          ...prev,
+          latitude: hit.lat,
+          longitude: hit.lng,
+          address: prev.address || hit.display_name || clean.join(', '),
+        }));
+      }
+    } catch {
+      showToast('warning', 'Koordinat Tidak Ditemukan', 'Lokasi wilayah tidak ditemukan di peta. Koordinat sebelumnya dipertahankan.');
+    }
+  };
+
   const loadMasterData = async () => {
     try {
       const [teamRes, dealerRes] = await Promise.all([
@@ -122,6 +249,7 @@ export const EventsPage: React.FC = () => {
 
   useEffect(() => {
     loadMasterData();
+    fetchProvinces();
   }, []);
 
   useEffect(() => {
@@ -149,7 +277,11 @@ export const EventsPage: React.FC = () => {
 
   const openCreate = () => {
     setEditingEvent(null);
+    setRegencies([]);
+    setDistricts([]);
+    setVillages([]);
     setForm({ ...emptyForm, event_date: todayStr(), personnel: [] });
+    fetchProvinces();
     setModalOpen(true);
   };
 
@@ -164,9 +296,13 @@ export const EventsPage: React.FC = () => {
       dealer_id: ev.dealer_id || '',
       area: ev.area,
       province: ev.province || '',
+      province_id: ev.province_id || '',
       regency: ev.regency || '',
+      regency_id: ev.regency_id || '',
       district: ev.district || '',
+      district_id: ev.district_id || '',
       village: ev.village || '',
+      village_id: ev.village_id || '',
       location_name: ev.location_name,
       address: ev.address || '',
       latitude: ev.latitude ?? null,
@@ -175,6 +311,10 @@ export const EventsPage: React.FC = () => {
       notes: ev.notes || '',
       personnel: ev.personnel || [],
     });
+    fetchProvinces();
+    if (ev.province_id) fetchRegencies(ev.province_id);
+    if (ev.regency_id) fetchDistricts(ev.regency_id);
+    if (ev.district_id) fetchVillages(ev.district_id);
     setModalOpen(true);
   };
 
@@ -203,13 +343,41 @@ export const EventsPage: React.FC = () => {
     }));
   };
 
-  const handleAddressResolved = (addr: ReverseGeocodeAddress) => {
+  const handleAddressResolved = async (addr: ReverseGeocodeAddress) => {
+    const provList = await fetchProvinces();
+    const matchedProv = findBestMatch(provList, addr.province);
+
+    let regList: RegionOption[] = [];
+    let matchedReg: RegionOption | undefined;
+    if (matchedProv) {
+      regList = await fetchRegencies(matchedProv.id);
+      matchedReg = findBestMatch(regList, addr.regency);
+    }
+
+    let distList: RegionOption[] = [];
+    let matchedDist: RegionOption | undefined;
+    if (matchedReg) {
+      distList = await fetchDistricts(matchedReg.id);
+      matchedDist = findBestMatch(distList, addr.district);
+    }
+
+    let vilList: RegionOption[] = [];
+    let matchedVil: RegionOption | undefined;
+    if (matchedDist) {
+      vilList = await fetchVillages(matchedDist.id);
+      matchedVil = findBestMatch(vilList, addr.village);
+    }
+
     setForm((prev) => ({
       ...prev,
-      province: addr.province || prev.province,
-      regency: addr.regency || prev.regency,
-      district: addr.district || prev.district,
-      village: addr.village || prev.village,
+      province: matchedProv?.name || addr.province || prev.province,
+      province_id: matchedProv?.id || prev.province_id,
+      regency: matchedReg?.name || addr.regency || prev.regency,
+      regency_id: matchedReg?.id || prev.regency_id,
+      district: matchedDist?.name || addr.district || prev.district,
+      district_id: matchedDist?.id || prev.district_id,
+      village: matchedVil?.name || addr.village || prev.village,
+      village_id: matchedVil?.id || prev.village_id,
       address: addr.address || prev.address,
     }));
   };
@@ -477,6 +645,14 @@ export const EventsPage: React.FC = () => {
                     <p className="text-[11px] text-zinc-500 mt-0.5">
                       {ev.team_display_name} • {ev.location_name}
                     </p>
+                    <div className="mt-2">
+                      <EventCountdown
+                        eventDate={ev.event_date}
+                        startTime={ev.start_time}
+                        endTime={ev.end_time}
+                        status={ev.status}
+                      />
+                    </div>
                   </div>
                 ))}
               </div>
@@ -515,6 +691,14 @@ export const EventsPage: React.FC = () => {
                       <p className="text-[11px] text-zinc-500">
                         {ev.start_time ? `${ev.start_time} - ${ev.end_time || '?'}` : 'Jam belum diatur'}
                       </p>
+                      <div className="mt-1">
+                        <EventCountdown
+                          eventDate={ev.event_date}
+                          startTime={ev.start_time}
+                          endTime={ev.end_time}
+                          status={ev.status}
+                        />
+                      </div>
                     </td>
                     <td className="px-4 py-3.5">
                       <p className="font-medium text-zinc-800">{ev.team_display_name}</p>
@@ -603,7 +787,7 @@ export const EventsPage: React.FC = () => {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingEvent ? 'Edit Jadwal Roadshow' : 'Buat Jadwal Roadshow Baru'}
-        subtitle="Pilih lokasi pada Map untuk mengisi alamat administratif otomatis, lalu tentukan dealer dan team."
+        subtitle="Pilih lokasi pada Map atau pilih Alamat Event (Provinsi hingga Kelurahan), lalu tentukan dealer dan team."
         maxWidth="4xl"
       >
         <form onSubmit={handleSave} className="space-y-5">
@@ -721,67 +905,200 @@ export const EventsPage: React.FC = () => {
 
           {/* Interactive Leaflet Map with Reverse Geocoding */}
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Map</label>
+            <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Map Lokasi Event (Indonesia)</label>
             <LeafletMapPicker
               latitude={form.latitude}
               longitude={form.longitude}
               onChange={(lat, lng) => setForm((prev) => ({ ...prev, latitude: lat, longitude: lng }))}
               onAddressResolved={handleAddressResolved}
+              onGeocodeError={(msg) => showToast('warning', 'Geocoding Map', msg)}
             />
           </div>
 
-          {/* Administrative Address Fields */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Provinsi *</label>
-              <input
-                type="text"
+          {/* Alamat Event: Dependent Searchable Region Dropdowns */}
+          <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-bold text-zinc-900">Alamat Event</h4>
+              <span className="text-[11px] text-zinc-500">Sinkron otomatis dua arah dengan Map</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <SearchableRegionSelect
+                label="Provinsi"
                 required
                 value={form.province}
-                onChange={(e) => setForm({ ...form, province: e.target.value })}
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm"
-                placeholder="Terisi otomatis dari Map / edit manual"
+                options={provinces}
+                loading={loadingRegions.provinces}
+                placeholder="Cari atau ketik Provinsi..."
+                onSelect={(opt) => {
+                  setForm((prev) => ({
+                    ...prev,
+                    province: opt.name,
+                    province_id: opt.id,
+                    regency: '',
+                    regency_id: '',
+                    district: '',
+                    district_id: '',
+                    village: '',
+                    village_id: '',
+                  }));
+                  setDistricts([]);
+                  setVillages([]);
+                  fetchRegencies(opt.id);
+                  geocodeRegionToMap([opt.name]);
+                }}
+                onTextChange={(txt) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    province: txt,
+                    province_id: '',
+                    regency: '',
+                    regency_id: '',
+                    district: '',
+                    district_id: '',
+                    village: '',
+                    village_id: '',
+                  }))
+                }
+                onClear={() => {
+                  setRegencies([]);
+                  setDistricts([]);
+                  setVillages([]);
+                  setForm((prev) => ({
+                    ...prev,
+                    province: '',
+                    province_id: '',
+                    regency: '',
+                    regency_id: '',
+                    district: '',
+                    district_id: '',
+                    village: '',
+                    village_id: '',
+                  }));
+                }}
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Kabupaten / Kota *</label>
-              <input
-                type="text"
+
+              <SearchableRegionSelect
+                label="Kabupaten / Kota"
                 required
                 value={form.regency}
-                onChange={(e) => setForm({ ...form, regency: e.target.value })}
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm"
+                options={regencies}
+                loading={loadingRegions.regencies}
+                disabled={!form.province}
+                placeholder="Cari Kabupaten / Kota..."
+                onSelect={(opt) => {
+                  setForm((prev) => ({
+                    ...prev,
+                    regency: opt.name,
+                    regency_id: opt.id,
+                    district: '',
+                    district_id: '',
+                    village: '',
+                    village_id: '',
+                  }));
+                  setVillages([]);
+                  fetchDistricts(opt.id);
+                  geocodeRegionToMap([opt.name, form.province]);
+                }}
+                onTextChange={(txt) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    regency: txt,
+                    regency_id: '',
+                    district: '',
+                    district_id: '',
+                    village: '',
+                    village_id: '',
+                  }))
+                }
+                onClear={() => {
+                  setDistricts([]);
+                  setVillages([]);
+                  setForm((prev) => ({
+                    ...prev,
+                    regency: '',
+                    regency_id: '',
+                    district: '',
+                    district_id: '',
+                    village: '',
+                    village_id: '',
+                  }));
+                }}
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Kecamatan *</label>
-              <input
-                type="text"
+
+              <SearchableRegionSelect
+                label="Kecamatan"
                 required
                 value={form.district}
-                onChange={(e) => setForm({ ...form, district: e.target.value })}
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm"
+                options={districts}
+                loading={loadingRegions.districts}
+                disabled={!form.regency}
+                placeholder="Cari Kecamatan..."
+                onSelect={(opt) => {
+                  setForm((prev) => ({
+                    ...prev,
+                    district: opt.name,
+                    district_id: opt.id,
+                    village: '',
+                    village_id: '',
+                  }));
+                  fetchVillages(opt.id);
+                  geocodeRegionToMap([opt.name, form.regency, form.province]);
+                }}
+                onTextChange={(txt) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    district: txt,
+                    district_id: '',
+                    village: '',
+                    village_id: '',
+                  }))
+                }
+                onClear={() => {
+                  setVillages([]);
+                  setForm((prev) => ({
+                    ...prev,
+                    district: '',
+                    district_id: '',
+                    village: '',
+                    village_id: '',
+                  }));
+                }}
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Kelurahan / Desa *</label>
-              <input
-                type="text"
+
+              <SearchableRegionSelect
+                label="Kelurahan / Desa"
                 required
                 value={form.village}
-                onChange={(e) => setForm({ ...form, village: e.target.value })}
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm"
+                options={villages}
+                loading={loadingRegions.villages}
+                disabled={!form.district}
+                placeholder="Cari Kelurahan / Desa..."
+                onSelect={(opt) => {
+                  setForm((prev) => ({
+                    ...prev,
+                    village: opt.name,
+                    village_id: opt.id,
+                  }));
+                  geocodeRegionToMap([opt.name, form.district, form.regency, form.province]);
+                }}
+                onTextChange={(txt) =>
+                  setForm((prev) => ({ ...prev, village: txt, village_id: '' }))
+                }
+                onClear={() =>
+                  setForm((prev) => ({ ...prev, village: '', village_id: '' }))
+                }
               />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Deskripsi Alamat Lengkap *</label>
-              <textarea
-                rows={2}
-                required
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm"
-              />
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">Deskripsi Alamat Lengkap *</label>
+                <textarea
+                  rows={2}
+                  required
+                  value={form.address}
+                  onChange={(e) => setForm({ ...form, address: e.target.value })}
+                  className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm"
+                />
+              </div>
             </div>
           </div>
 
@@ -921,13 +1238,21 @@ export const EventsPage: React.FC = () => {
                 </p>
               </div>
               <div>
-                <p className="text-zinc-500">Jam Acara</p>
-                <p className="font-semibold text-zinc-900">
-                  {detailEvent.start_time || '-'} s/d {detailEvent.end_time || '-'}
-                </p>
+                <p className="text-zinc-500">Jam Acara & Countdown</p>
+                <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                  <p className="font-semibold text-zinc-900">
+                    {detailEvent.start_time || '-'} s/d {detailEvent.end_time || '-'}
+                  </p>
+                  <EventCountdown
+                    eventDate={detailEvent.event_date}
+                    startTime={detailEvent.start_time}
+                    endTime={detailEvent.end_time}
+                    status={detailEvent.status}
+                  />
+                </div>
               </div>
               <div className="sm:col-span-2">
-                <p className="text-zinc-500">Alamat Administratif</p>
+                <p className="text-zinc-500">Alamat Event</p>
                 <p className="font-medium text-zinc-800">
                   {[detailEvent.village, detailEvent.district, detailEvent.regency, detailEvent.province]
                     .filter(Boolean)

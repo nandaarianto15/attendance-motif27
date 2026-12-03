@@ -106,6 +106,13 @@ class DashboardController extends Controller
             ->orderBy('event_date')
             ->get(['id', 'event_code', 'name', 'event_date', 'start_time', 'end_time', 'area', 'location_name', 'dealer', 'dealer_id', 'status', 'team_id']);
 
+        // Member personal attendance & report summary (weekly, monthly, yearly)
+        $statPeriod = $request->string('stat_period')->toString() ?: 'monthly';
+        if (!in_array($statPeriod, ['weekly', 'monthly', 'yearly'], true)) {
+            $statPeriod = 'monthly';
+        }
+        $memberSummary = $this->buildMemberSummary($user, $today, $statPeriod);
+
         return response()->json([
             'stats' => [
                 'total_events' => $totalEvents,
@@ -122,6 +129,7 @@ class DashboardController extends Controller
             'performance_meta' => $performanceMeta,
             'recent_activities' => $recentActivities,
             'calendar_events' => $calendarEvents,
+            'member_summary' => $memberSummary,
         ]);
     }
 
@@ -261,5 +269,55 @@ class DashboardController extends Controller
                 ->orWhereHas('team.members', fn ($m) => $m->where('user_id', $user->id))
                 ->orWhereHas('personnel', fn ($p) => $p->where('user_id', $user->id));
         });
+    }
+
+    private function buildMemberSummary($user, Carbon $today, string $statPeriod): array
+    {
+        $start = match ($statPeriod) {
+            'weekly' => $today->copy()->startOfWeek(),
+            'yearly' => $today->copy()->startOfYear(),
+            default => $today->copy()->startOfMonth(),
+        };
+
+        $attendances = Attendance::with(['event:id,name,event_code,event_date,start_time,end_time,location_name,area'])
+            ->where('submitted_by', $user->id)
+            ->whereDate('attendance_date', '>=', $start->toDateString())
+            ->whereDate('attendance_date', '<=', $today->toDateString())
+            ->orderByDesc('attendance_date')
+            ->get();
+
+        $presentCount = $attendances->count();
+        $lateCount = 0;
+
+        foreach ($attendances as $att) {
+            if ($att->check_in_at && $att->event?->start_time && $att->event?->event_date) {
+                $scheduledStart = Carbon::parse($att->event->event_date->format('Y-m-d') . ' ' . $att->event->start_time);
+                if ($scheduledStart->diffInMinutes($att->check_in_at, false) > 15) {
+                    $lateCount++;
+                }
+            }
+        }
+
+        $recentAttendances = Attendance::with(['event:id,name,event_code,location_name,area'])
+            ->where('submitted_by', $user->id)
+            ->latest('attendance_date')
+            ->latest('id')
+            ->limit(5)
+            ->get();
+
+        $recentReports = ActivityReport::with(['event:id,name,event_code'])
+            ->where('submitted_by', $user->id)
+            ->latest('report_date')
+            ->latest('id')
+            ->limit(5)
+            ->get();
+
+        return [
+            'stat_period' => $statPeriod,
+            'present_count' => $presentCount,
+            'late_count' => $lateCount,
+            'recent_attendances' => $recentAttendances,
+            'recent_reports' => $recentReports,
+        ];
     }
 }

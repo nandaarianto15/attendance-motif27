@@ -17,12 +17,26 @@ export const TeamsPage: React.FC = () => {
   const { showToast } = useToast();
 
   const [teams, setTeams] = useState<Team[]>([]);
+  const [availableUsers, setAvailableUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [teamModal, setTeamModal] = useState(false);
   const [editingTeam, setEditingTeam] = useState<Team | null>(null);
-  const [form, setForm] = useState({ name: '', code: '', area: '', description: '' });
+  const [form, setForm] = useState({
+    name: '',
+    code: '',
+    area: '',
+    pic_user_id: '' as string | number,
+    description: '',
+    member_user_ids: [] as number[],
+  });
+  const [memberSearch, setMemberSearch] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Quick Register Member Modal (from Create Team assignment)
+  const [quickRegisterOpen, setQuickRegisterOpen] = useState(false);
+  const [quickForm, setQuickForm] = useState({ name: '', phone: '', email: '', position: 'Sales' });
+  const [quickSaving, setQuickSaving] = useState(false);
 
   const [memberModalTeam, setMemberModalTeam] = useState<Team | null>(null);
   const [memberForm, setMemberForm] = useState({ name: '', role_in_team: 'Sales', phone: '', email: '' });
@@ -42,8 +56,12 @@ export const TeamsPage: React.FC = () => {
   const loadTeams = async () => {
     setLoading(true);
     try {
-      const res = await api.get('/teams');
-      setTeams(res.data.data || []);
+      const [teamsRes, usersRes] = await Promise.all([
+        api.get('/teams'),
+        api.get('/teams/available-users').catch(() => ({ data: { data: [] } })),
+      ]);
+      setTeams(teamsRes.data.data || []);
+      setAvailableUsers(usersRes.data.data || []);
     } catch {
       showToast('error', 'Gagal Memuat', 'Tidak dapat memuat daftar team.');
     } finally {
@@ -64,12 +82,21 @@ export const TeamsPage: React.FC = () => {
     e.preventDefault();
     setSaving(true);
     try {
+      const payload = {
+        name: form.name,
+        code: form.code,
+        area: form.area,
+        pic_user_id: form.pic_user_id ? Number(form.pic_user_id) : null,
+        description: form.description,
+        ...(editingTeam ? {} : { member_user_ids: form.member_user_ids }),
+      };
+
       if (editingTeam) {
-        await api.put(`/teams/${editingTeam.id}`, form);
+        await api.put(`/teams/${editingTeam.id}`, payload);
         showToast('success', 'Team Diperbarui', 'Data team berhasil disimpan.');
       } else {
-        await api.post('/teams', form);
-        showToast('success', 'Team Dibuat', 'Team baru berhasil ditambahkan.');
+        await api.post('/teams', payload);
+        showToast('success', 'Team Dibuat', 'Team baru dan anggota berhasil ditambahkan.');
       }
       setTeamModal(false);
       loadTeams();
@@ -77,6 +104,43 @@ export const TeamsPage: React.FC = () => {
       showToast('error', 'Gagal', err.response?.data?.message || 'Periksa kembali nama/kode team.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const toggleMemberSelect = (userId: number) => {
+    setForm((prev) => ({
+      ...prev,
+      member_user_ids: prev.member_user_ids.includes(userId)
+        ? prev.member_user_ids.filter((id) => id !== userId)
+        : [...prev.member_user_ids, userId],
+    }));
+  };
+
+  const handleQuickRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setQuickSaving(true);
+    try {
+      const res = await api.post('/teams/quick-register-member', {
+        name: quickForm.name,
+        phone: quickForm.phone,
+        email: quickForm.email || undefined,
+        position: quickForm.position || 'Sales',
+      });
+      const newUser = res.data.data;
+      setAvailableUsers((prev) => [...prev, newUser]);
+      setForm((prev) => ({
+        ...prev,
+        member_user_ids: prev.member_user_ids.includes(newUser.id)
+          ? prev.member_user_ids
+          : [...prev.member_user_ids, newUser.id],
+      }));
+      showToast('success', 'Anggota Didaftarkan', res.data.message);
+      setQuickForm({ name: '', phone: '', email: '', position: 'Sales' });
+      setQuickRegisterOpen(false);
+    } catch (err: any) {
+      showToast('error', 'Gagal Mendaftar', err.response?.data?.message || 'Nomor HP atau email sudah terdaftar.');
+    } finally {
+      setQuickSaving(false);
     }
   };
 
@@ -173,7 +237,8 @@ export const TeamsPage: React.FC = () => {
           <button
             onClick={() => {
               setEditingTeam(null);
-              setForm({ name: '', code: '', area: '', description: '' });
+              setMemberSearch('');
+              setForm({ name: '', code: '', area: '', pic_user_id: '', description: '', member_user_ids: [] });
               setTeamModal(true);
             }}
             className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700"
@@ -212,7 +277,9 @@ export const TeamsPage: React.FC = () => {
                               name: team.name,
                               code: team.code,
                               area: team.area || '',
+                              pic_user_id: team.pic_user_id || '',
                               description: team.description || '',
+                              member_user_ids: [],
                             });
                             setTeamModal(true);
                           }}
@@ -286,40 +353,59 @@ export const TeamsPage: React.FC = () => {
       <Modal
         open={teamModal}
         onClose={() => setTeamModal(false)}
+        disableClose={saving || quickRegisterOpen}
         title={editingTeam ? 'Edit Team' : 'Buat Team Baru'}
-        maxWidth="md"
+        maxWidth="lg"
       >
         <form onSubmit={handleSaveTeam} className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">Nama Team *</label>
-            <input
-              type="text"
-              required
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Nama Team *</label>
+              <input
+                type="text"
+                required
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Kode Team *</label>
+              <input
+                type="text"
+                required
+                value={form.code}
+                onChange={(e) => setForm({ ...form, code: e.target.value })}
+                placeholder="M27-CHARLIE"
+                className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Area Utama</label>
+              <input
+                type="text"
+                value={form.area}
+                onChange={(e) => setForm({ ...form, area: e.target.value })}
+                className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">PIC / Leader Team</label>
+              <select
+                value={form.pic_user_id}
+                onChange={(e) => setForm({ ...form, pic_user_id: e.target.value })}
+                className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
+              >
+                <option value="">-- Pilih PIC (Opsional) --</option>
+                {availableUsers.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name} ({u.role?.display_name || 'User'})
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">Kode Team *</label>
-            <input
-              type="text"
-              required
-              value={form.code}
-              onChange={(e) => setForm({ ...form, code: e.target.value })}
-              placeholder="M27-CHARLIE"
-              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">Area Utama</label>
-            <input
-              type="text"
-              value={form.area}
-              onChange={(e) => setForm({ ...form, area: e.target.value })}
-              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
-            />
-          </div>
+
           <div>
             <label className="block text-xs font-semibold text-zinc-700 mb-1">Deskripsi</label>
             <textarea
@@ -329,12 +415,141 @@ export const TeamsPage: React.FC = () => {
               className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
             />
           </div>
+
+          {!editingTeam && (
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-zinc-800">
+                  Assign Anggota Sekaligus ({form.member_user_ids.length} dipilih)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={memberSearch}
+                    onChange={(e) => setMemberSearch(e.target.value)}
+                    placeholder="Cari nama/email..."
+                    className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs w-40 sm:w-44"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setQuickRegisterOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors shrink-0"
+                  >
+                    + Daftarkan Anggota Baru
+                  </button>
+                </div>
+              </div>
+              <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {availableUsers
+                  .filter((u) =>
+                    !memberSearch.trim()
+                      ? true
+                      : `${u.name} ${u.email}`.toLowerCase().includes(memberSearch.trim().toLowerCase())
+                  )
+                  .map((u) => {
+                    const checked = form.member_user_ids.includes(u.id);
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => toggleMemberSelect(u.id)}
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          checked
+                            ? 'border-red-600 bg-red-50 text-red-800 font-semibold'
+                            : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100'
+                        }`}
+                      >
+                        <span className="truncate">{u.name}</span>
+                        <span className="text-[10px] text-zinc-400 shrink-0">{u.role?.display_name}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setTeamModal(false)} className="rounded-xl border border-zinc-200 px-4 py-2 text-xs font-semibold">
               Batal
             </button>
             <button type="submit" disabled={saving} className="rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white">
               {saving ? 'Menyimpan...' : 'Simpan'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Quick Register Member Modal */}
+      <Modal
+        open={quickRegisterOpen}
+        onClose={() => setQuickRegisterOpen(false)}
+        disableClose={quickSaving}
+        title="Daftarkan Anggota Baru"
+        subtitle="Akun otomatis dibuat dengan role Member dan password awal = Nomor HP."
+        maxWidth="md"
+      >
+        <form onSubmit={handleQuickRegister} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-zinc-700 mb-1">Nama Lengkap *</label>
+            <input
+              type="text"
+              required
+              value={quickForm.name}
+              onChange={(e) => setQuickForm({ ...quickForm, name: e.target.value })}
+              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
+              placeholder="Contoh: Rizky Pratama"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-zinc-700 mb-1">Nomor HP * (Password Awal)</label>
+            <input
+              type="text"
+              required
+              value={quickForm.phone}
+              onChange={(e) => setQuickForm({ ...quickForm, phone: e.target.value })}
+              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
+              placeholder="0812xxxxxxxx"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-zinc-700 mb-1">Email (Opsional)</label>
+            <input
+              type="email"
+              value={quickForm.email}
+              onChange={(e) => setQuickForm({ ...quickForm, email: e.target.value })}
+              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
+              placeholder="nama@gmail.com (otomatis jika kosong)"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-zinc-700 mb-1">Posisi / Role di Lapangan</label>
+            <select
+              value={quickForm.position}
+              onChange={(e) => setQuickForm({ ...quickForm, position: e.target.value })}
+              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
+            >
+              {MEMBER_ROLES.filter((r) => r !== 'PIC').map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setQuickRegisterOpen(false)}
+              disabled={quickSaving}
+              className="rounded-xl border border-zinc-200 px-4 py-2 text-xs font-semibold"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={quickSaving}
+              className="rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              {quickSaving ? 'Mendaftarkan...' : 'Simpan & Pilih Anggota'}
             </button>
           </div>
         </form>

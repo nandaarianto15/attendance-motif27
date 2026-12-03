@@ -84,8 +84,10 @@ class DatabaseSeeder extends Seeder
             $permMap['dashboard.view'],
             $permMap['events.view'],
             $permMap['attendance.view'],
+            $permMap['attendance.submit'],
             $permMap['reports.view'],
-            $permMap['teams.view'],
+            $permMap['reports.create'],
+            $permMap['reports.update'],
             $permMap['notifications.view'],
         ]);
 

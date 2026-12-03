@@ -136,6 +136,7 @@ class MonitoringController extends Controller
 
     private function filteredEvents(Request $request)
     {
+        $user = $request->user();
         $query = RoadshowEvent::with([
             'team.members',
             'dealerRecord',
@@ -143,6 +144,17 @@ class MonitoringController extends Controller
             'attendances.members',
             'activityReport',
         ]);
+
+        // RBAC scope: prevent cross-team / IDOR data leaks
+        $roleName = $user->role?->name;
+        if ($roleName === 'pic') {
+            $query->whereHas('team', fn ($t) => $t->where('pic_user_id', $user->id));
+        } elseif ($roleName === 'member') {
+            $query->where(function ($q) use ($user) {
+                $q->whereHas('team.members', fn ($m) => $m->where('user_id', $user->id))
+                    ->orWhereHas('personnel', fn ($p) => $p->where('user_id', $user->id));
+            });
+        }
 
         if ($dateFrom = $request->string('date_from')->toString()) {
             $query->whereDate('event_date', '>=', $dateFrom);

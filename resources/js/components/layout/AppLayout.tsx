@@ -33,7 +33,8 @@ const routeLabels: Record<string, string> = {
 };
 
 export const AppLayout: React.FC = () => {
-  const { user, logout, refreshUser, hasPermission } = useAuth();
+  const { user, logout, refreshUser, hasPermission, hasRole } = useAuth();
+  const isMember = hasRole('member');
   const { showToast } = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -66,14 +67,29 @@ export const AppLayout: React.FC = () => {
   const navItems = [
     { to: '/', label: 'Dashboard', icon: LayoutDashboard, perm: 'dashboard.view' },
     { to: '/events', label: 'Jadwal Roadshow', icon: CalendarDays, perm: 'events.view' },
-    { to: '/dealers', label: 'Manajemen Dealer', icon: Building2, perm: 'events.view' },
+    { to: '/dealers', label: 'Manajemen Dealer', icon: Building2, perm: 'events.view', hideForMember: true },
     { to: '/attendance', label: 'Absensi Lapangan', icon: Camera, perm: 'attendance.view' },
     { to: '/reports', label: 'Laporan Motif27', icon: ClipboardList, perm: 'reports.view' },
-    { to: '/teams', label: 'Manajemen Team', icon: Users, perm: 'teams.view' },
-    { to: '/monitoring', label: 'Rekap & Monitoring', icon: BarChart3, perm: 'reports.view' },
+    { to: '/teams', label: 'Manajemen Team', icon: Users, perm: 'teams.view', hideForMember: true },
+    { to: '/monitoring', label: 'Rekap & Monitoring', icon: BarChart3, perm: 'reports.view', hideForMember: true },
     { to: '/notifications', label: 'Notifikasi', icon: Bell, perm: 'notifications.view', badge: unreadCount },
     { to: '/users', label: 'User & RBAC', icon: ShieldCheck, perm: 'users.manage' },
-  ].filter((item) => hasPermission(item.perm));
+  ].filter((item) => hasPermission(item.perm) && !(item.hideForMember && isMember));
+
+  const bottomNavItems = isMember
+    ? [
+        { to: '/', label: 'Beranda', icon: LayoutDashboard, perm: 'dashboard.view' },
+        { to: '/events', label: 'Jadwal', icon: CalendarDays, perm: 'events.view' },
+        { to: '/attendance', label: 'Absensi', icon: Camera, perm: 'attendance.view' },
+        { to: '/reports', label: 'Laporan', icon: ClipboardList, perm: 'reports.view' },
+      ].filter((item) => hasPermission(item.perm))
+    : [
+        { to: '/', label: 'Beranda', icon: LayoutDashboard, perm: 'dashboard.view' },
+        { to: '/events', label: 'Jadwal', icon: CalendarDays, perm: 'events.view' },
+        { to: '/attendance', label: 'Absensi', icon: Camera, perm: 'attendance.view' },
+        { to: '/reports', label: 'Laporan', icon: ClipboardList, perm: 'reports.view' },
+        { to: '/monitoring', label: 'Rekap', icon: BarChart3, perm: 'reports.view' },
+      ].filter((item) => hasPermission(item.perm));
 
   const currentLabel = routeLabels[location.pathname] ?? 'Dashboard';
 
@@ -191,12 +207,15 @@ export const AppLayout: React.FC = () => {
       <div className="flex-1 h-screen overflow-y-auto flex flex-col min-w-0">
         <header className="sticky top-0 z-30 h-16 shrink-0 bg-white/90 backdrop-blur border-b border-zinc-200 px-4 sm:px-6 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => setSidebarOpen(true)}
-              className="lg:hidden rounded-lg p-2 text-zinc-600 hover:bg-zinc-100"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
+            {!isMember && (
+              <button
+                onClick={() => setSidebarOpen(true)}
+                className="lg:hidden rounded-lg p-2 text-zinc-600 hover:bg-zinc-100"
+                aria-label="Buka menu"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+            )}
             <nav className="flex items-center gap-1.5 text-xs text-zinc-500">
               <Link to="/" className="hover:text-zinc-900 font-medium">
                 Roadshow
@@ -219,6 +238,14 @@ export const AppLayout: React.FC = () => {
                 </span>
               )}
             </Link>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="lg:hidden rounded-xl border border-zinc-200 bg-white p-2 text-zinc-600 hover:bg-red-50 hover:text-red-600 transition-colors"
+              title="Keluar"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
             <div className="hidden sm:flex items-center gap-2.5 pl-3 border-l border-zinc-200">
               <div className="h-8 w-8 rounded-full bg-orange-100 text-orange-700 font-bold text-xs flex items-center justify-center">
                 {user?.name?.charAt(0).toUpperCase() ?? 'U'}
@@ -231,10 +258,39 @@ export const AppLayout: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 pb-24 lg:pb-6 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>
       </div>
+
+      {/* Mobile Bottom Navigation */}
+      <nav
+        aria-label="Navigasi Mobile"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-zinc-200 px-2 py-1.5"
+      >
+        <div className="flex items-center justify-around max-w-lg mx-auto">
+          {bottomNavItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.to === '/'}
+                className={({ isActive }) =>
+                  `flex flex-col items-center justify-center gap-0.5 rounded-xl px-3 py-1.5 min-w-[60px] text-[11px] font-semibold transition-colors ${
+                    isActive
+                      ? 'text-red-600 bg-red-50'
+                      : 'text-zinc-500 hover:text-zinc-900'
+                  }`
+                }
+              >
+                <Icon className="h-4 w-4" />
+                <span>{item.label}</span>
+              </NavLink>
+            );
+          })}
+        </div>
+      </nav>
 
       {/* Mandatory First-Login Password Change Modal */}
       {user?.must_change_password && (

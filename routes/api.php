@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\DealerController;
 use App\Http\Controllers\Api\EventController;
 use App\Http\Controllers\Api\MonitoringController;
 use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\RegionController;
 use App\Http\Controllers\Api\TeamController;
 use App\Http\Controllers\Api\UserController;
 use Illuminate\Support\Facades\Route;
@@ -20,6 +21,14 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/change-password', [AuthController::class, 'changePassword']);
 
     Route::get('/dashboard', [DashboardController::class, 'index'])->middleware('permission:dashboard.view');
+
+    // Indonesian Regions & Geocoding
+    Route::get('/regions/provinces', [RegionController::class, 'provinces']);
+    Route::get('/regions/regencies/{provinceId}', [RegionController::class, 'regencies']);
+    Route::get('/regions/districts/{regencyId}', [RegionController::class, 'districts']);
+    Route::get('/regions/villages/{districtId}', [RegionController::class, 'villages']);
+    Route::get('/regions/geocode', [RegionController::class, 'geocode']);
+    Route::get('/regions/reverse-geocode', [RegionController::class, 'reverseGeocode']);
 
     // Dealers
     Route::get('/dealers', [DealerController::class, 'index'])->middleware('permission:events.view');
@@ -39,6 +48,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Teams & Members
     Route::get('/teams', [TeamController::class, 'index'])->middleware('permission:teams.view');
+    Route::get('/teams/available-users', [TeamController::class, 'availableUsers'])->middleware('permission:teams.view');
+    Route::post('/teams/quick-register-member', [TeamController::class, 'quickRegisterMember'])->middleware('permission:teams.view');
     Route::post('/teams', [TeamController::class, 'store'])->middleware('permission:teams.manage');
     Route::get('/teams/{team}', [TeamController::class, 'show'])->middleware('permission:teams.view');
     Route::get('/teams/{team}/history', [TeamController::class, 'history'])->middleware('permission:teams.view');

@@ -22,7 +22,9 @@ class ActivityReportController extends Controller
         $user = $request->user();
         $query = ActivityReport::with(['event.team', 'attendance', 'submitter:id,name', 'photos']);
 
-        if (!in_array($user->role?->name, ['super_admin', 'admin'], true)) {
+        if ($user->role?->name === 'member') {
+            $query->where('submitted_by', $user->id);
+        } elseif ($user->role?->name === 'pic') {
             $query->where(function ($q) use ($user) {
                 $q->where('submitted_by', $user->id)
                     ->orWhereHas('event.team', fn ($t) => $t->where('pic_user_id', $user->id))
@@ -55,6 +57,11 @@ class ActivityReportController extends Controller
     public function store(Request $request, NotificationService $notificationService): JsonResponse
     {
         $validated = $this->validateReport($request);
+
+        $event = RoadshowEvent::with('team')->findOrFail($validated['roadshow_event_id']);
+        if (!$this->userCanAccessEvent($request->user(), $event)) {
+            return response()->json(['message' => 'Anda tidak ditugaskan pada event ini.'], 403);
+        }
 
         $existing = ActivityReport::where('roadshow_event_id', $validated['roadshow_event_id'])->first();
         if ($existing) {
@@ -99,8 +106,12 @@ class ActivityReportController extends Controller
         ], 201);
     }
 
-    public function show(ActivityReport $report): JsonResponse
+    public function show(Request $request, ActivityReport $report): JsonResponse
     {
+        if (!$this->userCanAccessReport($request->user(), $report)) {
+            return response()->json(['message' => 'Anda tidak memiliki akses ke laporan ini.'], 403);
+        }
+
         $report->load(['event.team', 'attendance.members', 'photos', 'submitter:id,name,email']);
 
         return response()->json(['data' => $report]);
@@ -108,7 +119,15 @@ class ActivityReportController extends Controller
 
     public function update(Request $request, ActivityReport $report): JsonResponse
     {
+        if (!$this->userCanAccessReport($request->user(), $report, true)) {
+            return response()->json(['message' => 'Anda tidak memiliki izin mengubah laporan ini.'], 403);
+        }
+
         $validated = $this->validateReport($request, $report->id);
+
+        if ($request->user()->role?->name === 'member' && ($validated['status'] ?? null) === 'verified') {
+            $validated['status'] = $report->status === 'verified' ? 'verified' : 'submitted';
+        }
 
         $report = DB::transaction(function () use ($request, $report, $validated) {
             $displayProducts = is_string($validated['display_products'] ?? null)
@@ -157,13 +176,21 @@ class ActivityReportController extends Controller
         return response()->json(['message' => 'Laporan kegiatan berhasil dihapus.']);
     }
 
-    public function exportPdf(ActivityReport $report, ExportService $exportService)
+    public function exportPdf(Request $request, ActivityReport $report, ExportService $exportService)
     {
+        if (!$this->userCanAccessReport($request->user(), $report)) {
+            return response()->json(['message' => 'Anda tidak memiliki akses mengekspor laporan ini.'], 403);
+        }
+
         return $exportService->exportActivityReportPdf($report);
     }
 
-    public function exportExcel(ActivityReport $report, ExportService $exportService)
+    public function exportExcel(Request $request, ActivityReport $report, ExportService $exportService)
     {
+        if (!$this->userCanAccessReport($request->user(), $report)) {
+            return response()->json(['message' => 'Anda tidak memiliki akses mengekspor laporan ini.'], 403);
+        }
+
         return $exportService->exportActivityReportExcel($report);
     }
 
@@ -217,5 +244,35 @@ class ActivityReportController extends Controller
                 'taken_at' => now(),
             ]);
         }
+    }
+
+    private function userCanAccessEvent($user, RoadshowEvent $event): bool
+    {
+        if (in_array($user->role?->name, ['super_admin', 'admin'], true)) {
+            return true;
+        }
+
+        return $event->team?->pic_user_id === $user->id
+            || ($event->team && $event->team->members()->where('user_id', $user->id)->exists())
+            || $event->personnel()->where('user_id', $user->id)->exists();
+    }
+
+    private function userCanAccessReport($user, ActivityReport $report, bool $forWrite = false): bool
+    {
+        $roleName = $user->role?->name;
+        if (in_array($roleName, ['super_admin', 'admin'], true)) {
+            return true;
+        }
+
+        if ($roleName === 'member') {
+            return $report->submitted_by === $user->id;
+        }
+
+        if ($roleName === 'pic') {
+            return $report->submitted_by === $user->id
+                || $report->event?->team?->pic_user_id === $user->id;
+        }
+
+        return false;
     }
 }

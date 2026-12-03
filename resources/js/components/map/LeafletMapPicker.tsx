@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { Crosshair, Loader2, MapPin } from 'lucide-react';
+import api from '@/lib/api';
 
 export interface ReverseGeocodeAddress {
   province?: string;
@@ -15,9 +16,13 @@ interface LeafletMapPickerProps {
   longitude: number | null;
   onChange?: (lat: number, lng: number) => void;
   onAddressResolved?: (addr: ReverseGeocodeAddress) => void;
+  onGeocodeError?: (message: string) => void;
   readOnly?: boolean;
   height?: string;
 }
+
+const INDONESIA_CENTER: [number, number] = [-2.5489, 118.0149];
+const INDONESIA_DEFAULT_ZOOM = 5;
 
 const hondaPinIcon = L.divIcon({
   className: 'custom-honda-pin',
@@ -31,6 +36,7 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
   longitude,
   onChange,
   onAddressResolved,
+  onGeocodeError,
   readOnly = false,
   height = '260px',
 }) => {
@@ -39,29 +45,23 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
   const markerRef = useRef<L.Marker | null>(null);
   const [geocoding, setGeocoding] = useState(false);
 
-  const defaultLat = latitude ?? -6.914744;
-  const defaultLng = longitude ?? 107.60981;
-
   const reverseGeocode = async (lat: number, lng: number) => {
     if (!onAddressResolved) return;
     setGeocoding(true);
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&addressdetails=1&accept-language=id`
-      );
-      if (!res.ok) return;
-      const data = await res.json();
-      const addr = data.address || {};
-
-      onAddressResolved({
-        province: addr.state || addr.region || '',
-        regency: addr.city || addr.county || addr.municipality || addr.town || '',
-        district: addr.city_district || addr.district || addr.subdistrict || addr.suburb || '',
-        village: addr.village || addr.neighbourhood || addr.quarter || addr.hamlet || '',
-        address: data.display_name || '',
-      });
+      const res = await api.get('/regions/reverse-geocode', { params: { lat, lng } });
+      const data = res.data?.data;
+      if (data) {
+        onAddressResolved({
+          province: data.province || '',
+          regency: data.regency || '',
+          district: data.district || '',
+          village: data.village || '',
+          address: data.address || '',
+        });
+      }
     } catch {
-      // Allow manual correction if Nominatim is unreachable
+      onGeocodeError?.('Alamat tidak ditemukan untuk titik ini. Data alamat sebelumnya dipertahankan.');
     } finally {
       setGeocoding(false);
     }
@@ -77,14 +77,18 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
-    const map = L.map(containerRef.current).setView([defaultLat, defaultLng], latitude ? 15 : 11);
+    const hasCoords = latitude !== null && longitude !== null;
+    const map = L.map(containerRef.current).setView(
+      hasCoords ? [latitude, longitude] : INDONESIA_CENTER,
+      hasCoords ? 14 : INDONESIA_DEFAULT_ZOOM
+    );
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(map);
 
-    if (latitude !== null && longitude !== null) {
+    if (hasCoords) {
       const marker = L.marker([latitude, longitude], {
         icon: hondaPinIcon,
         draggable: !readOnly,
@@ -131,7 +135,16 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || latitude === null || longitude === null) return;
+    if (!map) return;
+
+    if (latitude === null || longitude === null) {
+      if (markerRef.current) {
+        markerRef.current.remove();
+        markerRef.current = null;
+      }
+      map.setView(INDONESIA_CENTER, INDONESIA_DEFAULT_ZOOM);
+      return;
+    }
 
     if (markerRef.current) {
       markerRef.current.setLatLng([latitude, longitude]);
@@ -148,24 +161,30 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
       }
       markerRef.current = marker;
     }
-    map.setView([latitude, longitude], Math.max(map.getZoom(), 14));
+    map.setView([latitude, longitude], Math.max(map.getZoom(), 13));
   }, [latitude, longitude]);
 
   const locateMe = () => {
     if (!navigator.geolocation || !onChange) return;
-    navigator.geolocation.getCurrentPosition((pos) => {
-      handleCoordinatePick(pos.coords.latitude, pos.coords.longitude);
-    });
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        handleCoordinatePick(pos.coords.latitude, pos.coords.longitude);
+      },
+      () => {
+        onGeocodeError?.('Izin lokasi GPS tidak tersedia.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
   };
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between text-xs text-zinc-600">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600">
         <span className="inline-flex items-center gap-1.5 font-medium">
-          <MapPin className="h-3.5 w-3.5 text-red-600" />
+          <MapPin className="h-3.5 w-3.5 text-red-600 shrink-0" />
           {latitude !== null && longitude !== null
             ? `Koordinat: ${latitude.toFixed(6)}, ${longitude.toFixed(6)}`
-            : 'Klik pada map untuk memilih lokasi event'}
+            : 'Klik pada map Indonesia atau pilih alamat wilayah di bawah'}
           {geocoding && (
             <span className="inline-flex items-center gap-1 text-orange-600 ml-2">
               <Loader2 className="h-3 w-3 animate-spin" /> Mengambil alamat...
@@ -178,7 +197,7 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
             onClick={locateMe}
             className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors"
           >
-            <Crosshair className="h-3.5 w-3.5 text-orange-600" />
+            <Crosshair className="h-3.5 w-3.5 text-red-600" />
             Lokasi Saya
           </button>
         )}

@@ -41,6 +41,65 @@ class TeamController extends Controller
         return response()->json(['data' => $query->orderBy('name')->get()]);
     }
 
+    public function availableUsers(Request $request): JsonResponse
+    {
+        if (!in_array($request->user()->role?->name, ['super_admin', 'admin', 'pic'], true)) {
+            return response()->json(['message' => 'Anda tidak memiliki izin mengakses daftar user.'], 403);
+        }
+
+        $users = User::with('role:id,name,display_name')
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'role_id', 'name', 'email', 'phone', 'position']);
+
+        return response()->json(['data' => $users]);
+    }
+
+    public function quickRegisterMember(Request $request): JsonResponse
+    {
+        if (!in_array($request->user()->role?->name, ['super_admin', 'admin', 'pic'], true)) {
+            return response()->json(['message' => 'Hanya Admin atau PIC yang dapat mendaftarkan anggota baru.'], 403);
+        }
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'phone' => ['required', 'string', 'max:30', 'unique:users,phone'],
+            'email' => ['nullable', 'email', 'max:150', 'unique:users,email'],
+            'position' => ['nullable', 'string', 'max:60'],
+        ], [
+            'phone.required' => 'Nomor HP wajib diisi.',
+            'phone.unique' => 'Nomor HP sudah terdaftar pada akun lain.',
+            'email.unique' => 'Email sudah terdaftar pada akun lain.',
+        ]);
+
+        $cleanPhone = preg_replace('/[^0-9]/', '', $validated['phone']) ?: $validated['phone'];
+        $email = !empty($validated['email']) ? trim($validated['email']) : "member.{$cleanPhone}@gmail.com";
+
+        if (User::where('email', $email)->exists()) {
+            return response()->json([
+                'message' => 'Email otomatis bentrok dengan akun yang sudah ada. Silakan isi email unik.',
+            ], 422);
+        }
+
+        $memberRole = Role::where('name', 'member')->firstOrFail();
+
+        $createdUser = User::create([
+            'role_id' => $memberRole->id,
+            'name' => trim($validated['name']),
+            'email' => $email,
+            'phone' => trim($validated['phone']),
+            'position' => !empty($validated['position']) ? trim($validated['position']) : 'Member',
+            'is_active' => true,
+            'must_change_password' => true,
+            'password' => trim($validated['phone']), // Hashed via User model 'hashed' cast
+        ]);
+
+        return response()->json([
+            'message' => 'Anggota baru berhasil didaftarkan dengan role Member (password awal = Nomor HP).',
+            'data' => $createdUser->load('role:id,name,display_name'),
+        ], 201);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -50,9 +109,54 @@ class TeamController extends Controller
             'pic_user_id' => ['nullable', 'exists:users,id'],
             'description' => ['nullable', 'string'],
             'is_active' => ['boolean'],
+            'member_user_ids' => ['nullable', 'array'],
+            'member_user_ids.*' => ['integer', 'distinct', 'exists:users,id'],
         ]);
 
-        $team = Team::create($validated);
+        $team = DB::transaction(function () use ($validated) {
+            $team = Team::create(collect($validated)->except('member_user_ids')->toArray());
+
+            $userIds = collect($validated['member_user_ids'] ?? [])
+                ->when(!empty($validated['pic_user_id']), fn ($c) => $c->prepend((int) $validated['pic_user_id']))
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->values();
+
+            if ($userIds->isNotEmpty()) {
+                $users = User::with('role')->whereIn('id', $userIds)->get()->keyBy('id');
+                foreach ($userIds as $uid) {
+                    $u = $users->get($uid);
+                    if (!$u) {
+                        continue;
+                    }
+                    // Prevent duplicate member in the same team
+                    $alreadyExists = $team->members()
+                        ->where(function ($q) use ($u) {
+                            $q->where('user_id', $u->id);
+                            if ($u->phone) {
+                                $q->orWhere('phone', $u->phone);
+                            }
+                        })
+                        ->exists();
+
+                    if (!$alreadyExists) {
+                        $roleInTeam = ((int) ($validated['pic_user_id'] ?? 0) === $u->id || $u->role?->name === 'pic')
+                            ? 'PIC'
+                            : ($u->position ?: 'Sales');
+
+                        $team->members()->create([
+                            'user_id' => $u->id,
+                            'name' => $u->name,
+                            'role_in_team' => $roleInTeam,
+                            'phone' => $u->phone,
+                            'is_active' => true,
+                        ]);
+                    }
+                }
+            }
+
+            return $team;
+        });
 
         return response()->json([
             'message' => 'Team berhasil dibuat.',
@@ -60,8 +164,18 @@ class TeamController extends Controller
         ], 201);
     }
 
-    public function show(Team $team): JsonResponse
+    public function show(Request $request, Team $team): JsonResponse
     {
+        $user = $request->user();
+        $roleName = $user->role?->name;
+        if (!in_array($roleName, ['super_admin', 'admin'], true)) {
+            $isMemberOrPic = $team->pic_user_id === $user->id
+                || $team->members()->where('user_id', $user->id)->exists();
+            if (!$isMemberOrPic) {
+                return response()->json(['message' => 'Anda tidak memiliki akses ke team ini.'], 403);
+            }
+        }
+
         $team->load([
             'pic:id,name,email,phone',
             'members.user:id,name,email,phone',
@@ -73,6 +187,9 @@ class TeamController extends Controller
     public function history(Request $request, Team $team): JsonResponse
     {
         $user = $request->user();
+        if ($user->role?->name === 'member') {
+            return response()->json(['message' => 'Member tidak memiliki akses ke riwayat team.'], 403);
+        }
         if ($user->role?->name === 'pic' && $team->pic_user_id !== $user->id) {
             return response()->json(['message' => 'PIC hanya dapat melihat riwayat team yang dipimpinnya.'], 403);
         }
@@ -224,6 +341,10 @@ class TeamController extends Controller
             'phone.unique' => 'Nomor HP sudah terdaftar pada akun lain.',
             'email.unique' => 'Email sudah terdaftar pada akun lain.',
         ]);
+
+        if ($team->members()->where('phone', $validated['phone'])->exists()) {
+            return response()->json(['message' => 'Anggota dengan nomor HP ini sudah terdaftar dalam team.'], 422);
+        }
 
         $member = DB::transaction(function () use ($team, $validated) {
             $cleanPhone = preg_replace('/[^0-9]/', '', $validated['phone']) ?: $validated['phone'];

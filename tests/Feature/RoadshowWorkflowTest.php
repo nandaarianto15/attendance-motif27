@@ -315,4 +315,205 @@ class RoadshowWorkflowTest extends TestCase
             ->assertJsonPath('performance_meta.date_from', $from)
             ->assertJsonPath('performance_meta.date_to', $to);
     }
+
+    public function test_member_attendance_scoping_assignable_filter_and_team_multi_assign(): void
+    {
+        Storage::fake('public');
+
+        $admin = User::where('email', 'admin.motif27@gmail.com')->firstOrFail();
+        $member = User::where('email', 'member.motif27@gmail.com')->firstOrFail();
+        $picBravo = User::where('email', 'pic.bravo.motif27@gmail.com')->firstOrFail();
+        $teamAlpha = Team::where('code', 'M27-ALPHA')->firstOrFail();
+        $teamBravo = Team::where('code', 'M27-BRAVO')->firstOrFail();
+        $dealer = Dealer::firstOrFail();
+
+        // 1. Create team with multiple members assigned at once (deduplicated)
+        $teamRes = $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/teams', [
+                'name' => 'Team Multi Assign Test',
+                'code' => 'M27-' . substr(uniqid(), -6),
+                'area' => 'Bandung',
+                'pic_user_id' => $picBravo->id,
+                'member_user_ids' => [$member->id, $picBravo->id],
+            ])
+            ->assertCreated();
+        $this->assertCount(2, $teamRes->json('data.members'));
+
+        // 2. Assignable events for member only include ongoing/upcoming events assigned to member
+        $evAssigned = RoadshowEvent::create([
+            'event_code' => 'RDS-MBR-1-' . uniqid(),
+            'name' => 'Event Assigned Today',
+            'event_date' => now()->toDateString(),
+            'start_time' => '09:00',
+            'end_time' => '17:00',
+            'team_id' => $teamAlpha->id,
+            'dealer_id' => $dealer->id,
+            'dealer' => $dealer->name,
+            'area' => 'Bandung Raya',
+            'province' => 'Jawa Barat',
+            'regency' => 'Kota Bandung',
+            'district' => 'Coblong',
+            'village' => 'Lebakgede',
+            'location_name' => 'Taman Cikapayang',
+            'address' => 'Jl. Ir. H. Juanda',
+            'latitude' => -6.89811,
+            'longitude' => 107.61264,
+            'status' => 'scheduled',
+        ]);
+
+        $evOtherTeam = RoadshowEvent::create([
+            'event_code' => 'RDS-OTH-1-' . uniqid(),
+            'name' => 'Event Other Team',
+            'event_date' => now()->toDateString(),
+            'start_time' => '09:00',
+            'end_time' => '17:00',
+            'team_id' => $teamBravo->id,
+            'dealer_id' => $dealer->id,
+            'dealer' => $dealer->name,
+            'area' => 'Garut',
+            'province' => 'Jawa Barat',
+            'regency' => 'Kabupaten Garut',
+            'district' => 'Tarogong Kidul',
+            'village' => 'Jayaraga',
+            'location_name' => 'Lapangan Kerkhof',
+            'address' => 'Jl. Merdeka',
+            'status' => 'scheduled',
+        ]);
+
+        $evCompleted = RoadshowEvent::create([
+            'event_code' => 'RDS-CMP-1-' . uniqid(),
+            'name' => 'Event Completed',
+            'event_date' => now()->toDateString(),
+            'team_id' => $teamAlpha->id,
+            'dealer_id' => $dealer->id,
+            'area' => 'Bandung',
+            'location_name' => 'Bandung',
+            'status' => 'completed',
+        ]);
+
+        $assignableIds = collect(
+            $this->actingAs($member, 'sanctum')
+                ->getJson('/api/events?all=1&assignable_only=1')
+                ->assertOk()
+                ->json('data')
+        )->pluck('id')->all();
+
+        $this->assertContains($evAssigned->id, $assignableIds);
+        $this->assertNotContains($evOtherTeam->id, $assignableIds);
+        $this->assertNotContains($evCompleted->id, $assignableIds);
+
+        // 3. Member cannot check-in to unassigned event (403) or completed event (422)
+        $this->actingAs($member, 'sanctum')
+            ->post('/api/attendances/check-in', [
+                'roadshow_event_id' => $evOtherTeam->id,
+                'area' => 'Garut',
+                'location_name' => 'Kerkhof',
+                'latitude' => -7.2,
+                'longitude' => 107.89,
+                'photo' => UploadedFile::fake()->image('m1.jpg'),
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($member, 'sanctum')
+            ->post('/api/attendances/check-in', [
+                'roadshow_event_id' => $evCompleted->id,
+                'area' => 'Bandung',
+                'location_name' => 'Bandung',
+                'latitude' => -6.9,
+                'longitude' => 107.6,
+                'photo' => UploadedFile::fake()->image('m2.jpg'),
+            ])
+            ->assertStatus(422);
+
+        // 4. Member can check-in to assigned event & dashboard returns member_summary
+        $this->actingAs($member, 'sanctum')
+            ->post('/api/attendances/check-in', [
+                'roadshow_event_id' => $evAssigned->id,
+                'team_id' => $teamAlpha->id,
+                'area' => $evAssigned->area,
+                'location_name' => $evAssigned->location_name,
+                'latitude' => -6.89811,
+                'longitude' => 107.61264,
+                'photo' => UploadedFile::fake()->image('member-checkin.jpg'),
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.personnel_name', $member->name);
+
+        $this->actingAs($member, 'sanctum')
+            ->getJson('/api/dashboard?stat_period=weekly')
+            ->assertOk()
+            ->assertJsonStructure([
+                'member_summary' => ['stat_period', 'present_count', 'late_count', 'recent_attendances', 'recent_reports'],
+            ]);
+    }
+
+    public function test_quick_register_member_login_and_rbac_idor_protection(): void
+    {
+        $admin = User::where('email', 'admin.motif27@gmail.com')->firstOrFail();
+        $picAlpha = User::where('email', 'pic.alpha.motif27@gmail.com')->firstOrFail();
+        $member = User::where('email', 'member.motif27@gmail.com')->firstOrFail();
+        $teamBravo = Team::where('code', 'M27-BRAVO')->firstOrFail();
+
+        // 1. Quick register member from team assignment
+        $regRes = $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/teams/quick-register-member', [
+                'name' => 'Quick Registered Sales',
+                'phone' => '087711223344',
+                'position' => 'Sales',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.role.name', 'member')
+            ->assertJsonPath('data.email', 'member.087711223344@gmail.com');
+
+        // Duplicate phone must fail
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/teams/quick-register-member', [
+                'name' => 'Duplicate Phone',
+                'phone' => '087711223344',
+            ])
+            ->assertStatus(422);
+
+        // New member can login using phone number with initial password = phone
+        $this->postJson('/api/auth/login', [
+            'email' => '087711223344',
+            'password' => '087711223344',
+        ])
+            ->assertOk()
+            ->assertJsonPath('user.must_change_password', true)
+            ->assertJsonPath('user.role.name', 'member');
+
+        // New member can also login using generated email
+        $this->postJson('/api/auth/login', [
+            'email' => 'member.087711223344@gmail.com',
+            'password' => '087711223344',
+        ])->assertOk();
+
+        // 2. RBAC & IDOR checks
+        $this->actingAs($member, 'sanctum')->getJson('/api/users')->assertForbidden();
+        $this->actingAs($member, 'sanctum')->getJson('/api/teams/available-users')->assertForbidden();
+        $this->actingAs($member, 'sanctum')->postJson('/api/teams/quick-register-member', [
+            'name' => 'Hack',
+            'phone' => '081111111111',
+        ])->assertForbidden();
+        $this->actingAs($member, 'sanctum')->getJson("/api/teams/{$teamBravo->id}")->assertForbidden();
+        $this->actingAs($member, 'sanctum')->getJson("/api/teams/{$teamBravo->id}/history")->assertForbidden();
+
+        // PIC Alpha cannot access Team Bravo details or history
+        $this->actingAs($picAlpha, 'sanctum')->getJson("/api/teams/{$teamBravo->id}")->assertForbidden();
+        $this->actingAs($picAlpha, 'sanctum')->getJson("/api/teams/{$teamBravo->id}/history")->assertForbidden();
+
+        // Member cannot view or export another team's ActivityReport (seeded report belongs to picAlpha/picBravo)
+        $otherReport = ActivityReport::firstOrFail();
+        $this->actingAs($member, 'sanctum')->getJson("/api/reports/{$otherReport->id}")->assertForbidden();
+        $this->actingAs($member, 'sanctum')->get("/api/reports/{$otherReport->id}/export/pdf")->assertForbidden();
+
+        // 3. Dependent region endpoints return real Indonesian region lists
+        $provRes = $this->actingAs($admin, 'sanctum')->getJson('/api/regions/provinces')->assertOk()->assertJsonStructure(['data' => [['id', 'name']]]);
+        $provId = $provRes->json('data.0.id');
+        $regRes = $this->actingAs($admin, 'sanctum')->getJson("/api/regions/regencies/{$provId}")->assertOk()->assertJsonStructure(['data' => [['id', 'name']]]);
+        $regId = $regRes->json('data.0.id');
+        $distRes = $this->actingAs($admin, 'sanctum')->getJson("/api/regions/districts/{$regId}")->assertOk()->assertJsonStructure(['data' => [['id', 'name']]]);
+        $distId = $distRes->json('data.0.id');
+        $this->actingAs($admin, 'sanctum')->getJson("/api/regions/villages/{$distId}")->assertOk()->assertJsonStructure(['data' => [['id', 'name']]]);
+    }
 }

@@ -84,10 +84,14 @@ export interface RoadshowEvent {
   dealer_record?: Dealer | null;
   area: string;
   province?: string | null;
+  province_id?: string | null;
   location_name: string;
   district?: string | null;
+  district_id?: string | null;
   village?: string | null;
+  village_id?: string | null;
   regency?: string | null;
+  regency_id?: string | null;
   address?: string | null;
   latitude?: number | null;
   longitude?: number | null;

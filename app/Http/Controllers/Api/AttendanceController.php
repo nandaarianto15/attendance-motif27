@@ -27,11 +27,13 @@ class AttendanceController extends Controller
             'members',
         ]);
 
-        if (!in_array($user->role?->name, ['super_admin', 'admin'], true)) {
+        $roleName = $user->role?->name;
+        if ($roleName === 'member') {
+            $query->where('submitted_by', $user->id);
+        } elseif ($roleName === 'pic') {
             $query->where(function ($q) use ($user) {
                 $q->where('submitted_by', $user->id)
-                    ->orWhereHas('team', fn ($t) => $t->where('pic_user_id', $user->id))
-                    ->orWhereHas('team.members', fn ($m) => $m->where('user_id', $user->id));
+                    ->orWhereHas('team', fn ($t) => $t->where('pic_user_id', $user->id));
             });
         }
 
@@ -61,8 +63,17 @@ class AttendanceController extends Controller
         return response()->json($query->latest('attendance_date')->latest('id')->paginate($perPage));
     }
 
-    public function show(Attendance $attendance): JsonResponse
+    public function show(Request $request, Attendance $attendance): JsonResponse
     {
+        $user = $request->user();
+        $roleName = $user->role?->name;
+        if ($roleName === 'member' && $attendance->submitted_by !== $user->id) {
+            return response()->json(['message' => 'Anda hanya dapat melihat absensi milik sendiri.'], 403);
+        }
+        if ($roleName === 'pic' && $attendance->submitted_by !== $user->id && $attendance->team?->pic_user_id !== $user->id) {
+            return response()->json(['message' => 'Anda tidak memiliki akses ke data absensi ini.'], 403);
+        }
+
         $attendance->load(['event.dealerRecord', 'team', 'submitter:id,name,email', 'members']);
 
         return response()->json(['data' => $attendance]);
@@ -116,8 +127,22 @@ class AttendanceController extends Controller
         $event = RoadshowEvent::with(['team', 'dealerRecord'])->findOrFail($validated['roadshow_event_id']);
         $teamId = $validated['team_id'] ?? $event->team_id;
 
-        if ($event->status === 'cancelled') {
-            return response()->json(['message' => 'Event telah dibatalkan.'], 422);
+        if (in_array($event->status, ['completed', 'cancelled'], true)) {
+            return response()->json(['message' => 'Event sudah selesai atau dibatalkan dan tidak dapat diabsen.'], 422);
+        }
+
+        if (Carbon::parse($event->event_date)->lt(Carbon::today())) {
+            return response()->json(['message' => 'Event lampau tidak dapat dilakukan check-in.'], 422);
+        }
+
+        if (!in_array($user->role?->name, ['super_admin', 'admin'], true)) {
+            $isAssigned = $event->team?->pic_user_id === $user->id
+                || ($event->team && $event->team->members()->where('user_id', $user->id)->exists())
+                || $event->personnel()->where('user_id', $user->id)->exists();
+
+            if (!$isAssigned) {
+                return response()->json(['message' => 'Anda tidak ditugaskan pada event ini.'], 403);
+            }
         }
 
         // Server-side authoritative timestamp & drift check
@@ -133,6 +158,7 @@ class AttendanceController extends Controller
 
         $attendance = DB::transaction(function () use (
             $request,
+            $user,
             $validated,
             $event,
             $teamId,
@@ -143,12 +169,12 @@ class AttendanceController extends Controller
             $driftSeconds
         ) {
             $existing = Attendance::where('roadshow_event_id', $event->id)
-                ->where('team_id', $teamId)
+                ->where('submitted_by', $user->id)
                 ->lockForUpdate()
                 ->first();
 
             if ($existing) {
-                abort(409, 'Absensi check-in untuk event dan team ini sudah tercatat oleh ' . $existing->personnel_name . '.');
+                abort(409, 'Anda sudah melakukan check-in untuk event ini.');
             }
 
             $distance = GeoService::distanceMeters(
@@ -217,6 +243,15 @@ class AttendanceController extends Controller
         Request $request,
         Attendance $attendance
     ): JsonResponse {
+        $user = $request->user();
+        $roleName = $user->role?->name;
+        if ($roleName === 'member' && $attendance->submitted_by !== $user->id) {
+            return response()->json(['message' => 'Anda hanya dapat melakukan check-out pada absensi milik sendiri.'], 403);
+        }
+        if ($roleName === 'pic' && $attendance->submitted_by !== $user->id && $attendance->team?->pic_user_id !== $user->id) {
+            return response()->json(['message' => 'Anda tidak memiliki akses untuk check-out absensi ini.'], 403);
+        }
+
         if ($attendance->status === 'completed' || $attendance->check_out_at !== null) {
             return response()->json([
                 'message' => 'Absensi check-out untuk event ini sudah dilakukan.',

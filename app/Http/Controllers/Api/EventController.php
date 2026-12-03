@@ -128,8 +128,12 @@ class EventController extends Controller
         ], 201);
     }
 
-    public function show(RoadshowEvent $event): JsonResponse
+    public function show(Request $request, RoadshowEvent $event): JsonResponse
     {
+        if (!$this->userCanAccessEvent($request->user(), $event)) {
+            return response()->json(['message' => 'Anda tidak memiliki akses ke event ini.'], 403);
+        }
+
         $event->load([
             'team.members',
             'dealerRecord',
@@ -201,8 +205,12 @@ class EventController extends Controller
         return response()->json(['message' => 'Jadwal roadshow berhasil dihapus.']);
     }
 
-    public function attendanceStatus(RoadshowEvent $event): JsonResponse
+    public function attendanceStatus(Request $request, RoadshowEvent $event): JsonResponse
     {
+        if (!$this->userCanAccessEvent($request->user(), $event)) {
+            return response()->json(['message' => 'Anda tidak ditugaskan pada event ini.'], 403);
+        }
+
         $event->load(['team.members', 'dealerRecord', 'personnel', 'attendances.members']);
 
         $assignedMembers = $event->personnel->isNotEmpty()
@@ -274,9 +282,13 @@ class EventController extends Controller
             'dealer' => ['nullable', 'string', 'max:150'],
             'area' => ['required', 'string', 'max:120'],
             'province' => ['required', 'string', 'max:120'],
+            'province_id' => ['nullable', 'string', 'max:20'],
             'regency' => ['required', 'string', 'max:120'],
+            'regency_id' => ['nullable', 'string', 'max:20'],
             'district' => ['required', 'string', 'max:120'],
+            'district_id' => ['nullable', 'string', 'max:20'],
             'village' => ['required', 'string', 'max:120'],
+            'village_id' => ['nullable', 'string', 'max:20'],
             'location_name' => ['required', 'string', 'max:255'],
             'address' => ['required', 'string'],
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],
@@ -305,5 +317,16 @@ class EventController extends Controller
                 'phone' => $item['phone'] ?? null,
             ]);
         }
+    }
+
+    private function userCanAccessEvent($user, RoadshowEvent $event): bool
+    {
+        if (in_array($user->role?->name, ['super_admin', 'admin'], true)) {
+            return true;
+        }
+
+        return $event->team?->pic_user_id === $user->id
+            || ($event->team && $event->team->members()->where('user_id', $user->id)->exists())
+            || $event->personnel()->where('user_id', $user->id)->exists();
     }
 }

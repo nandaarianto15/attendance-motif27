@@ -21,10 +21,14 @@ class RoadshowEvent extends Model
         'dealer',
         'area',
         'province',
+        'province_id',
         'location_name',
         'district',
+        'district_id',
         'village',
+        'village_id',
         'regency',
+        'regency_id',
         'address',
         'latitude',
         'longitude',
@@ -104,7 +108,7 @@ class RoadshowEvent extends Model
             $missing[] = 'Dealer';
         }
         if (!$this->province || !$this->regency || !$this->district || !$this->village) {
-            $missing[] = 'Alamat Administratif';
+            $missing[] = 'Alamat Event';
         }
         if ($this->latitude === null || $this->longitude === null) {
             $missing[] = 'Koordinat GPS';

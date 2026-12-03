@@ -16,8 +16,9 @@ import { MonitoringPage } from '@/pages/MonitoringPage';
 import { NotificationsPage } from '@/pages/NotificationsPage';
 import { UsersPage } from '@/pages/UsersPage';
 
-const ProtectedRoute: React.FC<{ permission?: string; children: React.ReactNode }> = ({
+const ProtectedRoute: React.FC<{ permission?: string; roles?: string[]; children: React.ReactNode }> = ({
   permission,
+  roles,
   children,
 }) => {
   const { user, loading, hasPermission } = useAuth();
@@ -35,6 +36,10 @@ const ProtectedRoute: React.FC<{ permission?: string; children: React.ReactNode 
   }
 
   if (permission && !hasPermission(permission)) {
+    return <Navigate to="/" replace />;
+  }
+
+  if (roles && (!user.role?.name || !roles.includes(user.role.name))) {
     return <Navigate to="/" replace />;
   }
 
@@ -67,7 +72,7 @@ const AppRoutes: React.FC = () => {
         <Route
           path="dealers"
           element={
-            <ProtectedRoute permission="events.view">
+            <ProtectedRoute permission="events.view" roles={['super_admin', 'admin', 'pic']}>
               <DealersPage />
             </ProtectedRoute>
           }
@@ -91,7 +96,7 @@ const AppRoutes: React.FC = () => {
         <Route
           path="teams"
           element={
-            <ProtectedRoute permission="teams.view">
+            <ProtectedRoute permission="teams.view" roles={['super_admin', 'admin', 'pic']}>
               <TeamsPage />
             </ProtectedRoute>
           }
@@ -99,7 +104,7 @@ const AppRoutes: React.FC = () => {
         <Route
           path="monitoring"
           element={
-            <ProtectedRoute permission="reports.view">
+            <ProtectedRoute permission="reports.view" roles={['super_admin', 'admin', 'pic']}>
               <MonitoringPage />
             </ProtectedRoute>
           }
