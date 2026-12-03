@@ -6,6 +6,8 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { SkeletonCard } from '@/components/ui/Skeleton';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { SearchableSelect } from '@/components/ui/SearchableSelect';
+import { formatTime } from '@/lib/format';
 
 export const MonitoringPage: React.FC = () => {
   const { hasPermission } = useAuth();
@@ -133,42 +135,36 @@ export const MonitoringPage: React.FC = () => {
           className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs"
           title="Sampai Tanggal"
         />
-        <select
+        <SearchableSelect
+          ariaLabel="Filter team monitoring"
           value={teamId}
-          onChange={(e) => setTeamId(e.target.value)}
-          className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs"
-        >
-          <option value="">Semua Team</option>
-          {teams.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
-        <select
+          placeholder="Semua Team"
+          options={[
+            { value: '', label: 'Semua Team' },
+            ...teams.map((team) => ({ value: String(team.id), label: team.name })),
+          ]}
+          onChange={setTeamId}
+        />
+        <SearchableSelect
+          ariaLabel="Filter dealer monitoring"
           value={dealerId}
-          onChange={(e) => setDealerId(e.target.value)}
-          className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs"
-        >
-          <option value="">Semua Dealer</option>
-          {dealers.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name}
-            </option>
-          ))}
-        </select>
-        <select
+          placeholder="Semua Dealer"
+          options={[
+            { value: '', label: 'Semua Dealer' },
+            ...dealers.map((dealer) => ({ value: String(dealer.id), label: dealer.name })),
+          ]}
+          onChange={setDealerId}
+        />
+        <SearchableSelect
+          ariaLabel="Filter area monitoring"
           value={area}
-          onChange={(e) => setArea(e.target.value)}
-          className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs"
-        >
-          <option value="">Semua Area</option>
-          {uniqueAreas.map((a) => (
-            <option key={a} value={a}>
-              {a}
-            </option>
-          ))}
-        </select>
+          placeholder="Semua Area"
+          options={[
+            { value: '', label: 'Semua Area' },
+            ...uniqueAreas.map((option) => ({ value: option, label: option })),
+          ]}
+          onChange={setArea}
+        />
         <input
           type="text"
           value={personnel}
@@ -362,17 +358,13 @@ export const MonitoringPage: React.FC = () => {
                         <p>
                           In:{' '}
                           <b>
-                            {row.check_in_at
-                              ? new Date(row.check_in_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-                              : '-'}
+                            {formatTime(row.check_in_at)}
                           </b>
                         </p>
                         <p className="text-zinc-500">
                           Out:{' '}
                           <b>
-                            {row.check_out_at
-                              ? new Date(row.check_out_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-                              : '-'}
+                            {formatTime(row.check_out_at)}
                           </b>
                         </p>
                       </td>

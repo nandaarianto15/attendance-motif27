@@ -30,7 +30,7 @@ class NotificationService
             ]);
 
             if ($user->phone) {
-                $this->queueOrSendWhatsapp($user->phone, $user->name, $type, $title . "\n" . $message, $event);
+                $this->queueOrSendWhatsapp($user->phone, $user->name, $type, $title."\n".$message, $event);
             }
         }
     }
@@ -120,8 +120,8 @@ class NotificationService
                 if ($event->{$cfg['column']} === null) {
                     $title = "Reminder {$cfg['label']}: {$event->name}";
                     $message = "Jadwal roadshow {$event->name} di {$event->location_name} ({$event->area}) akan berlangsung pada "
-                        . Carbon::parse($event->event_date)->format('d M Y')
-                        . ($event->start_time ? " pukul {$event->start_time}" : '') . '.';
+                        .Carbon::parse($event->event_date)->format('d M Y')
+                        .($event->start_time ? ' pukul '.Carbon::parse($event->start_time)->format('H:i:s') : '').'.';
 
                     $this->notifyUsers($recipients, $cfg['type'], $title, $message, $event, [
                         'days_until' => $daysUntil,
@@ -133,7 +133,7 @@ class NotificationService
             }
 
             // Incomplete event information alert within 7 days before event
-            if (!$event->is_complete && $event->incomplete_notified_at === null) {
+            if (! $event->is_complete && $event->incomplete_notified_at === null) {
                 $missingList = implode(', ', $event->missing_fields);
                 $title = "Lengkapi Data Event: {$event->name}";
                 $message = "Event {$event->name} ({$event->event_date->format('d M Y')}) belum memiliki informasi lengkap: {$missingList}. Mohon segera lengkapi sebelum hari H.";

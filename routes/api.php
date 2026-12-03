@@ -60,6 +60,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Attendance
     Route::get('/attendances', [AttendanceController::class, 'index'])->middleware('permission:attendance.view');
+    Route::get('/attendances/current', [AttendanceController::class, 'current'])->middleware('permission:attendance.view');
     Route::get('/attendances/{attendance}', [AttendanceController::class, 'show'])->middleware('permission:attendance.view');
     Route::post('/attendances/check-in', [AttendanceController::class, 'checkIn'])->middleware('permission:attendance.submit');
     Route::post('/attendances/{attendance}/check-out', [AttendanceController::class, 'checkOut'])->middleware('permission:attendance.submit');

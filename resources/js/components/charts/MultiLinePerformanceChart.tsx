@@ -29,6 +29,7 @@ export interface MetricDefinition {
   key: MetricKey;
   label: string;
   color: string;
+  description: string;
 }
 
 interface MultiLinePerformanceChartProps {
@@ -57,6 +58,14 @@ export const MultiLinePerformanceChart: React.FC<MultiLinePerformanceChartProps>
     );
   }
 
+  if (activeMetrics.length === 0) {
+    return (
+      <div className="h-64 rounded-xl border border-dashed border-zinc-200 bg-zinc-50/70 flex items-center justify-center px-4 text-center text-xs text-zinc-500">
+        Pilih minimal satu metrik untuk menampilkan grafik.
+      </div>
+    );
+  }
+
   const allActiveValues = data.flatMap((d) => activeMetrics.map((m) => d[m.key] ?? 0));
   const maxVal = Math.max(...allActiveValues, 4);
 
@@ -79,8 +88,8 @@ export const MultiLinePerformanceChart: React.FC<MultiLinePerformanceChartProps>
   const colWidth = data.length > 1 ? plotW / (data.length - 1) : plotW;
 
   return (
-    <div className="space-y-3">
-      <div className="w-full overflow-x-auto">
+    <div className="relative">
+      <div className="relative w-full overflow-x-auto">
         <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full min-w-[460px] h-60 overflow-visible">
           {/* Y-Axis grid lines & ticks */}
           {[0, 0.25, 0.5, 0.75, 1].map((t, idx) => {
@@ -206,44 +215,35 @@ export const MultiLinePerformanceChart: React.FC<MultiLinePerformanceChartProps>
             ))
           )}
         </svg>
-      </div>
-
-      {/* Detailed Tooltip Bar */}
-      {hoveredPoint ? (
-        <div className="rounded-xl bg-zinc-900 text-white px-3.5 py-2.5 text-[11px] space-y-1.5">
-          <div className="flex items-center justify-between border-b border-zinc-800 pb-1">
-            <span className="font-bold text-orange-300">
-              {hoveredPoint.full_period || hoveredPoint.period}
-            </span>
-            <span className="text-[10px] text-zinc-400">Detail Metrik Periode</span>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1">
-            {activeMetrics.map((m) => {
-              const highlighted = hoveredMetric === m.key;
-              return (
+        {hoveredPoint && (
+          <div className="pointer-events-none absolute right-3 top-3 z-10 max-w-[calc(100%-1.5rem)] rounded-xl border border-zinc-200 bg-white/95 px-3.5 py-2.5 text-[11px] text-zinc-800 shadow-lg backdrop-blur-sm">
+            <div className="mb-1.5 flex items-center justify-between gap-4 border-b border-zinc-100 pb-1">
+              <span className="font-bold text-zinc-900">
+                {hoveredPoint.full_period || hoveredPoint.period}
+              </span>
+              <span className="text-[10px] text-zinc-500">Detail metrik</span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
+              {activeMetrics.map((metric) => (
                 <div
-                  key={m.key}
+                  key={metric.key}
                   className={`flex items-center justify-between gap-2 rounded px-1.5 py-0.5 ${
-                    highlighted ? 'bg-zinc-800 ring-1 ring-zinc-600' : ''
+                    hoveredMetric === metric.key ? 'bg-zinc-100' : ''
                   }`}
                 >
-                  <span className="inline-flex items-center gap-1.5 text-zinc-300 truncate">
-                    <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: m.color }} />
-                    <span className="truncate">{m.label}</span>
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-zinc-600">
+                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: metric.color }} />
+                    <span className="truncate">{metric.label}</span>
                   </span>
-                  <span className="font-bold text-white shrink-0">
-                    {(hoveredPoint[m.key] ?? 0).toLocaleString('id-ID')}
+                  <span className="shrink-0 font-bold text-zinc-900">
+                    {(hoveredPoint[metric.key] ?? 0).toLocaleString('id-ID')}
                   </span>
                 </div>
-              );
-            })}
+              ))}
+            </div>
           </div>
-        </div>
-      ) : (
-        <p className="text-[11px] text-zinc-400 text-center">
-          Arahkan kursor atau sentuh titik grafik untuk melihat detail nilai metrik per periode.
-        </p>
-      )}
+        )}
+      </div>
     </div>
   );
 };

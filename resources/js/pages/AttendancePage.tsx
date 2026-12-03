@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Camera, CheckCircle2, Crosshair, MapPin, Navigation, RefreshCw, ShieldAlert, Users, ZoomIn } from 'lucide-react';
 import api from '@/lib/api';
 import { Attendance, AttendanceMember, RoadshowEvent } from '@/types';
@@ -10,6 +11,8 @@ import { SkeletonTable } from '@/components/ui/Skeleton';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { FullscreenCameraOverlay } from '@/components/camera/FullscreenCameraOverlay';
 import { ImageLightbox, LightboxOverlayInfo } from '@/components/ui/ImageLightbox';
+import { SearchableSelect } from '@/components/ui/SearchableSelect';
+import { formatDateTime, formatTime } from '@/lib/format';
 
 interface MemberStatus {
   team_member_id?: number | null;
@@ -60,7 +63,7 @@ const GpsMapCameraPhoto: React.FC<{
             {type}
           </span>
           <span className="text-[10px] font-mono text-orange-300">
-            {timestamp ? new Date(timestamp).toLocaleString('id-ID') : '-'}
+            {formatDateTime(timestamp)}
           </span>
         </div>
         <p className="text-[11px] font-bold truncate">
@@ -83,10 +86,13 @@ const GpsMapCameraPhoto: React.FC<{
 export const AttendancePage: React.FC = () => {
   const { user, hasPermission, hasRole } = useAuth();
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const openedFromUrl = useRef(false);
 
   const canTagMembers = hasRole('super_admin', 'admin', 'pic');
 
   const [attendances, setAttendances] = useState<Attendance[]>([]);
+  const [activeAttendance, setActiveAttendance] = useState<Attendance | null>(null);
   const [assignableEvents, setAssignableEvents] = useState<RoadshowEvent[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -140,7 +146,7 @@ export const AttendancePage: React.FC = () => {
       overlay: {
         badge: type,
         badgeVariant: type === 'CHECK-OUT' ? 'orange' : 'red',
-        timestamp: timestamp ? new Date(timestamp).toLocaleString('id-ID') : '-',
+        timestamp: formatDateTime(timestamp),
         title: `${att.personnel_name} • ${att.event?.name || att.location_name}`,
         subtitle: `Team: ${att.team?.name || '-'} | Dealer: ${att.event?.dealer_record?.name || att.event?.dealer || '-'}`,
         locationLine: `${att.location_name} (${att.area}) | GPS: ${
@@ -155,12 +161,14 @@ export const AttendancePage: React.FC = () => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [attRes, evRes] = await Promise.all([
+      const [attRes, evRes, currentRes] = await Promise.all([
         api.get('/attendances'),
-        api.get('/events', { params: { all: true, assignable_only: true } }),
+        api.get('/events', { params: { all: true, attendance_ready: true } }),
+        api.get('/attendances/current'),
       ]);
       setAttendances(attRes.data.data || []);
       setAssignableEvents(evRes.data.data || []);
+      setActiveAttendance(currentRes.data.data || null);
     } catch {
       showToast('error', 'Gagal Memuat', 'Tidak dapat memuat data absensi.');
     } finally {
@@ -171,6 +179,38 @@ export const AttendancePage: React.FC = () => {
   useEffect(() => {
     loadData();
   }, []);
+
+  const openAttendanceModal = () => {
+    if (activeAttendance) {
+      if (checkOutPreview) URL.revokeObjectURL(checkOutPreview);
+      setCheckOutTarget(activeAttendance);
+      setCheckOutPhoto(null);
+      setCheckOutPreview(null);
+      setCheckOutNotes('');
+      setCheckOutGps(null);
+      captureGps(setCheckOutGps);
+      return;
+    }
+
+    resetCheckInForm();
+    setGps(null);
+    setCheckInOpen(true);
+    captureGps(setGps);
+  };
+
+  useEffect(() => {
+    if (searchParams.get('open') !== '1') {
+      openedFromUrl.current = false;
+      return;
+    }
+    if (loading || openedFromUrl.current) return;
+
+    openedFromUrl.current = true;
+    openAttendanceModal();
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('open');
+    setSearchParams(nextParams, { replace: true });
+  }, [searchParams, loading, activeAttendance]);
 
   const resetCheckInForm = () => {
     if (photoPreview) URL.revokeObjectURL(photoPreview);
@@ -183,6 +223,7 @@ export const AttendancePage: React.FC = () => {
     setTaggedMembers([]);
     setPhotoFile(null);
     setPhotoPreview(null);
+    setGps(null);
     setNotes('');
     setGpsError(null);
   };
@@ -242,7 +283,7 @@ export const AttendancePage: React.FC = () => {
 
       if (canTagMembers) {
         setTaggedMembers(
-          members.map((m) => ({
+          members.filter((m) => !m.checked_in).map((m) => ({
             team_member_id: m.team_member_id ?? null,
             name: m.name,
             role: m.role,
@@ -265,6 +306,10 @@ export const AttendancePage: React.FC = () => {
 
   const handleCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedEventId || !selectedEventObj) {
+      showToast('warning', 'Pilih Event', 'Pilih event yang sedang berlangsung sebelum check-in.');
+      return;
+    }
     if (!gps || !photoFile) {
       showToast('warning', 'Lengkapi Data', 'Koordinat GPS dan foto kamera wajib diambil.');
       return;
@@ -291,11 +336,13 @@ export const AttendancePage: React.FC = () => {
       fd.append('client_reported_at', new Date().toISOString());
       if (notes) fd.append('notes', notes);
 
-      await api.post('/attendances/check-in', fd, {
+      const response = await api.post('/attendances/check-in', fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
 
       showToast('success', 'Check-In Berhasil', 'Absensi & foto kamera tersimpan.');
+      setActiveAttendance(response.data.data || null);
+      window.dispatchEvent(new Event('attendance-status-changed'));
       setCheckInOpen(false);
       resetCheckInForm();
       loadData();
@@ -328,6 +375,8 @@ export const AttendancePage: React.FC = () => {
       showToast('success', 'Check-Out Berhasil', 'Absensi selesai dicatat.');
       if (checkOutPreview) URL.revokeObjectURL(checkOutPreview);
       setCheckOutTarget(null);
+      setActiveAttendance(null);
+      window.dispatchEvent(new Event('attendance-status-changed'));
       setCheckOutPhoto(null);
       setCheckOutPreview(null);
       setCheckOutNotes('');
@@ -351,15 +400,11 @@ export const AttendancePage: React.FC = () => {
         {hasPermission('attendance.submit') && (
           <button
             type="button"
-            onClick={() => {
-              resetCheckInForm();
-              setCheckInOpen(true);
-              captureGps(setGps);
-            }}
+            onClick={openAttendanceModal}
             className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 transition-colors shadow-xs"
           >
             <Camera className="h-4 w-4" />
-            Check-In Event
+            {activeAttendance ? 'Lanjutkan Check-Out' : 'Check-In Event'}
           </button>
         )}
       </div>
@@ -413,7 +458,9 @@ export const AttendancePage: React.FC = () => {
                           }`}
                         >
                           <Navigation className="h-3 w-3" />
-                          Jarak {att.check_in_distance_meters} m dari titik event
+                          Jarak {att.check_in_distance_meters >= 1000
+                            ? `${(att.check_in_distance_meters / 1000).toFixed(1)} km`
+                            : `${Math.round(att.check_in_distance_meters)} m`} dari titik event
                         </span>
                       )}
                     </td>
@@ -421,17 +468,13 @@ export const AttendancePage: React.FC = () => {
                       <p className="text-zinc-800">
                         In:{' '}
                         <span className="font-semibold">
-                          {att.check_in_at
-                            ? new Date(att.check_in_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-                            : '-'}
+                          {formatTime(att.check_in_at)}
                         </span>
                       </p>
                       <p className="text-zinc-500 mt-0.5">
                         Out:{' '}
                         <span className="font-semibold">
-                          {att.check_out_at
-                            ? new Date(att.check_out_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-                            : '-'}
+                          {formatTime(att.check_out_at)}
                         </span>
                       </p>
                     </td>
@@ -483,24 +526,21 @@ export const AttendancePage: React.FC = () => {
         <form onSubmit={handleCheckIn} className="space-y-4">
           <div className="rounded-xl border border-orange-200 bg-orange-50 px-3.5 py-2.5 text-xs text-orange-800 flex items-center gap-2">
             <ShieldAlert className="h-4 w-4 shrink-0" />
-            <span>Hanya event aktif hari ini/mendatang yang dapat dipilih. Satu team hanya bisa check-in satu kali per event.</span>
+            <span>Hanya event yang sedang berlangsung dan ditugaskan kepada Anda yang dapat dipilih. Setiap akun check-in satu kali per event.</span>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">Pilih Event Roadshow *</label>
-            <select
+            <SearchableSelect
+              label="Pilih Event Roadshow *"
               required
               value={selectedEventId}
-              onChange={(e) => handleEventChange(e.target.value)}
-              className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm"
-            >
-              <option value="">-- Pilih Jadwal Event Aktif --</option>
-              {assignableEvents.map((ev) => (
-                <option key={ev.id} value={ev.id}>
-                  [{ev.event_date}] {ev.name} ({ev.team_display_name})
-                </option>
-              ))}
-            </select>
+              placeholder="Cari event yang berlangsung..."
+              options={assignableEvents.map((ev) => ({
+                value: String(ev.id),
+                label: `[${ev.event_date}] ${ev.name} (${ev.team_display_name})`,
+              }))}
+              onChange={(value) => handleEventChange(value)}
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -549,14 +589,14 @@ export const AttendancePage: React.FC = () => {
           </div>
 
           {/* Real-time Team Member Status */}
-          {selectedEventObj && (
+          {canTagMembers && selectedEventObj && (
             <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold text-zinc-800">Status Anggota Team (Real-time Database)</p>
+                <p className="text-xs font-semibold text-zinc-800">Anggota yang sudah check-in</p>
                 <span className="text-[11px] text-zinc-500">Hijau = Sudah Check-In • Abu-abu = Belum</span>
               </div>
               <div className="flex flex-wrap gap-2">
-                {memberStatuses.map((m, idx) => (
+                {memberStatuses.filter((member) => member.checked_in).map((m, idx) => (
                   <span
                     key={idx}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
@@ -577,7 +617,7 @@ export const AttendancePage: React.FC = () => {
                     Tag Anggota Hadir (Khusus PIC/Admin): {taggedMembers.length} dipilih
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    {memberStatuses.map((m, idx) => {
+                    {memberStatuses.filter((member) => !member.checked_in).map((m, idx) => {
                       const active = taggedMembers.some((t) => t.name === m.name);
                       return (
                         <button
@@ -900,7 +940,7 @@ export const AttendancePage: React.FC = () => {
               </div>
             </div>
 
-            <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3">
+            {hasRole('member') ? null : <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3">
               <p className="font-semibold text-zinc-800 mb-1.5">Anggota Hadir ({detailTarget.members?.length ?? 0}):</p>
               <div className="flex flex-wrap gap-1.5">
                 {detailTarget.members?.map((m, i) => (
@@ -909,7 +949,7 @@ export const AttendancePage: React.FC = () => {
                   </span>
                 ))}
               </div>
-            </div>
+            </div>}
           </div>
         )}
       </Modal>

@@ -20,7 +20,7 @@ class ExportService
         $pdf = Pdf::loadView('exports.activity_report_pdf', compact('report'))
             ->setPaper('a4', 'portrait');
 
-        $filename = 'laporan-roadshow-' . ($report->event?->event_code ?? $report->id) . '.pdf';
+        $filename = 'laporan-roadshow-'.($report->event?->event_code ?? $report->id).'.pdf';
 
         return $pdf->download($filename);
     }
@@ -29,7 +29,7 @@ class ExportService
     {
         $report->load(['event.team', 'attendance.members']);
 
-        $spreadsheet = new Spreadsheet();
+        $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Laporan Motif27');
 
@@ -41,8 +41,9 @@ class ExportService
 
         $productsText = collect($report->display_products ?? [])->map(function ($p) {
             $name = is_array($p) ? ($p['name'] ?? '-') : $p;
-            $qty = is_array($p) && !empty($p['unit_count']) ? " ({$p['unit_count']} unit)" : '';
-            return $name . $qty;
+            $qty = is_array($p) && ! empty($p['unit_count']) ? " ({$p['unit_count']} unit)" : '';
+
+            return $name.$qty;
         })->implode(', ') ?: '-';
 
         $rows = [
@@ -65,8 +66,8 @@ class ExportService
             ['Jumlah Scan QR', $report->qr_scan_count],
             ['Test Ride', $report->test_ride_count],
             ['Produk Display', $productsText],
-            ['Player & Kontak', trim(($report->player_name ?? '-') . ' ' . ($report->player_phone ? "({$report->player_phone})" : ''))],
-            ['Singer & Kontak', trim(($report->singer_name ?? '-') . ' ' . ($report->singer_phone ? "({$report->singer_phone})" : ''))],
+            ['Player & Kontak', trim(($report->player_name ?? '-').' '.($report->player_phone ? "({$report->player_phone})" : ''))],
+            ['Singer & Kontak', trim(($report->singer_name ?? '-').' '.($report->singer_phone ? "({$report->singer_phone})" : ''))],
             ['Check-In', $report->check_in_time ?? '-'],
             ['Check-Out', $report->check_out_time ?? '-'],
             ['Catatan', $report->notes ?? '-'],
@@ -87,7 +88,7 @@ class ExportService
         $sheet->getColumnDimension('B')->setWidth(35);
         $sheet->getColumnDimension('C')->setWidth(25);
 
-        $filename = 'laporan-roadshow-' . ($report->event?->event_code ?? $report->id) . '.xlsx';
+        $filename = 'laporan-roadshow-'.($report->event?->event_code ?? $report->id).'.xlsx';
 
         return response()->streamDownload(function () use ($spreadsheet) {
             $writer = new Xlsx($spreadsheet);
@@ -102,15 +103,15 @@ class ExportService
         $pdf = Pdf::loadView('exports.recap_pdf', [
             'events' => $events,
             'filters' => $filters,
-            'generatedAt' => now()->format('d M Y H:i'),
+            'generatedAt' => now()->format('d M Y H:i:s'),
         ])->setPaper('a4', 'landscape');
 
-        return $pdf->download('rekap-roadshow-' . now()->format('Ymd-His') . '.pdf');
+        return $pdf->download('rekap-roadshow-'.now()->format('Ymd-His').'.pdf');
     }
 
     public function exportRecapExcel(Collection $events): StreamedResponse
     {
-        $spreadsheet = new Spreadsheet();
+        $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Rekap Roadshow');
 
@@ -118,7 +119,7 @@ class ExportService
             'Kode Event', 'Tanggal', 'Nama Event', 'Team', 'Area', 'Dealer',
             'Lokasi', 'Kecamatan', 'Kabupaten', 'Status Event', 'Absensi',
             'Hadir/Ditugaskan', 'Check-In', 'Check-Out',
-            'Status Report', 'Pengunjung', 'MotorkuX', 'Service', 'Hot Prospect', 'Deal On Spot', 'Test Ride'
+            'Status Report', 'Pengunjung', 'MotorkuX', 'Service', 'Hot Prospect', 'Deal On Spot', 'Test Ride',
         ];
 
         $col = 'A';
@@ -151,8 +152,8 @@ class ExportService
             $sheet->setCellValue("J{$row}", strtoupper($event->status));
             $sheet->setCellValue("K{$row}", $att ? strtoupper($att->status) : 'BELUM ABSEN');
             $sheet->setCellValue("L{$row}", "{$presentCount}/{$assignedCount}");
-            $sheet->setCellValue("M{$row}", $att?->check_in_at?->format('H:i') ?? '-');
-            $sheet->setCellValue("N{$row}", $att?->check_out_at?->format('H:i') ?? '-');
+            $sheet->setCellValue("M{$row}", $att?->check_in_at?->format('H:i:s') ?? '-');
+            $sheet->setCellValue("N{$row}", $att?->check_out_at?->format('H:i:s') ?? '-');
             $sheet->setCellValue("O{$row}", $rep ? strtoupper($rep->status) : 'BELUM LAPOR');
             $sheet->setCellValue("P{$row}", $rep?->visitors_count ?? '-');
             $sheet->setCellValue("Q{$row}", $rep?->motorkux_downloads ?? '-');
@@ -163,7 +164,7 @@ class ExportService
             $row++;
         }
 
-        $filename = 'rekap-roadshow-' . now()->format('Ymd-His') . '.xlsx';
+        $filename = 'rekap-roadshow-'.now()->format('Ymd-His').'.xlsx';
 
         return response()->streamDownload(function () use ($spreadsheet) {
             $writer = new Xlsx($spreadsheet);

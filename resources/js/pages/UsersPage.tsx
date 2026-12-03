@@ -5,6 +5,7 @@ import { Role, User } from '@/types';
 import { useToast } from '@/context/ToastContext';
 import { Modal } from '@/components/ui/Modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { SearchableSelect } from '@/components/ui/SearchableSelect';
 
 export const UsersPage: React.FC = () => {
   const { showToast } = useToast();
@@ -209,18 +210,16 @@ export const UsersPage: React.FC = () => {
           </div>
           <div>
             <label className="block text-xs font-semibold text-zinc-700 mb-1">Role *</label>
-            <select
+            <SearchableSelect
+              ariaLabel="Role pengguna"
               required
               value={form.role_id}
-              onChange={(e) => setForm({ ...form, role_id: e.target.value })}
-              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
-            >
-              {roles.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.display_name}
-                </option>
-              ))}
-            </select>
+              options={roles.map((role) => ({
+                value: String(role.id),
+                label: role.display_name,
+              }))}
+              onChange={(value) => setForm({ ...form, role_id: value })}
+            />
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>

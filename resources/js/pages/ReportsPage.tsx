@@ -19,6 +19,11 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { SearchableSelect } from '@/components/ui/SearchableSelect';
+import { formatTime } from '@/lib/format';
+
+const asCount = (value: string | number | null | undefined) =>
+  value !== null && value !== undefined && /^\d+$/.test(String(value)) ? String(value) : '0';
 
 const emptyReport = {
   roadshow_event_id: '',
@@ -29,15 +34,15 @@ const emptyReport = {
   dealer: '',
   district: '',
   regency: '',
-  mechanics_count: '-',
-  visitors_count: '-',
-  motorkux_downloads: '-',
-  service_count: '-',
-  hot_prospect: '-',
-  deal_on_spot: '-',
-  sales_count: '-',
-  qr_scan_count: '-',
-  test_ride_count: '-',
+  mechanics_count: '0',
+  visitors_count: '0',
+  motorkux_downloads: '0',
+  service_count: '0',
+  hot_prospect: '0',
+  deal_on_spot: '0',
+  sales_count: '0',
+  qr_scan_count: '0',
+  test_ride_count: '0',
   display_products: [{ name: '', unit_count: '' }] as DisplayProduct[],
   player_name: '',
   player_phone: '',
@@ -106,22 +111,22 @@ export const ReportsPage: React.FC = () => {
       dealer: r.dealer || '',
       district: r.district || '',
       regency: r.regency || '',
-      mechanics_count: r.mechanics_count,
-      visitors_count: r.visitors_count,
-      motorkux_downloads: r.motorkux_downloads,
-      service_count: r.service_count,
-      hot_prospect: r.hot_prospect,
-      deal_on_spot: r.deal_on_spot,
-      sales_count: r.sales_count,
-      qr_scan_count: r.qr_scan_count,
-      test_ride_count: r.test_ride_count,
+      mechanics_count: asCount(r.mechanics_count),
+      visitors_count: asCount(r.visitors_count),
+      motorkux_downloads: asCount(r.motorkux_downloads),
+      service_count: asCount(r.service_count),
+      hot_prospect: asCount(r.hot_prospect),
+      deal_on_spot: asCount(r.deal_on_spot),
+      sales_count: asCount(r.sales_count),
+      qr_scan_count: asCount(r.qr_scan_count),
+      test_ride_count: asCount(r.test_ride_count),
       display_products: r.display_products?.length ? r.display_products : [{ name: '', unit_count: '' }],
       player_name: r.player_name || '',
       player_phone: r.player_phone || '',
       singer_name: r.singer_name || '',
       singer_phone: r.singer_phone || '',
-      check_in_time: r.check_in_time || '',
-      check_out_time: r.check_out_time || '',
+      check_in_time: r.check_in_time ? formatTime(r.check_in_time) : '',
+      check_out_time: r.check_out_time ? formatTime(r.check_out_time) : '',
       notes: r.notes || '',
       status: r.status,
     });
@@ -155,11 +160,11 @@ export const ReportsPage: React.FC = () => {
       singer_name: singer?.name || '',
       singer_phone: singer?.phone || '',
       check_in_time: att?.check_in_at
-        ? new Date(att.check_in_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-        : ev.start_time || '',
+        ? formatTime(att.check_in_at)
+        : ev.start_time ? formatTime(ev.start_time) : '',
       check_out_time: att?.check_out_at
-        ? new Date(att.check_out_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-        : ev.end_time || '',
+        ? formatTime(att.check_out_at)
+        : ev.end_time ? formatTime(ev.end_time) : '',
     }));
   };
 
@@ -241,7 +246,7 @@ export const ReportsPage: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-zinc-900">Laporan Kegiatan (Format Motif27)</h1>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Mendukung input "-", angka, teks, multiple produk display, dokumentasi foto, serta ekspor PDF & Excel.
+            Masukkan angka indikator, multiple produk display, dokumentasi foto, serta ekspor PDF & Excel.
           </p>
         </div>
         {hasPermission('reports.create') && (
@@ -386,20 +391,21 @@ export const ReportsPage: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-zinc-700 mb-1">Pilih Jadwal Roadshow *</label>
-              <select
+              <SearchableSelect
+                ariaLabel="Pilih jadwal roadshow"
                 required
                 disabled={!!editing}
                 value={form.roadshow_event_id}
-                onChange={(e) => handleEventSelect(e.target.value)}
-                className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm disabled:bg-zinc-100"
-              >
-                <option value="">-- Pilih Event --</option>
-                {events.map((ev) => (
-                  <option key={ev.id} value={ev.id}>
-                    [{ev.event_date}] {ev.name} ({ev.area})
-                  </option>
-                ))}
-              </select>
+                placeholder="-- Pilih Event --"
+                options={[
+                  { value: '', label: '-- Pilih Event --' },
+                  ...events.map((event) => ({
+                    value: String(event.id),
+                    label: `[${event.event_date}] ${event.name} (${event.area})`,
+                  })),
+                ]}
+                onChange={handleEventSelect}
+              />
             </div>
 
             <div>
@@ -481,8 +487,10 @@ export const ReportsPage: React.FC = () => {
                 <div key={f.key}>
                   <label className="block text-[11px] font-semibold text-zinc-600 mb-1">{f.label}</label>
                   <input
-                    type="text"
+                    type="number"
                     required
+                    min="0"
+                    step="1"
                     value={String(form[f.key] ?? '-')}
                     onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
                     className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm"
@@ -523,7 +531,9 @@ export const ReportsPage: React.FC = () => {
                   className="sm:col-span-3 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs"
                 />
                 <input
-                  type="text"
+                  type="number"
+                  min="0"
+                  step="1"
                   value={prod.unit_count || ''}
                   onChange={(e) => {
                     const next = [...form.display_products];
@@ -590,20 +600,18 @@ export const ReportsPage: React.FC = () => {
             <div>
               <label className="block text-xs font-semibold text-zinc-700 mb-1">Jam Check-In</label>
               <input
-                type="text"
+                type="time"
                 value={form.check_in_time}
                 onChange={(e) => setForm({ ...form, check_in_time: e.target.value })}
-                placeholder="08:45"
                 className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold text-zinc-700 mb-1">Jam Check-Out</label>
               <input
-                type="text"
+                type="time"
                 value={form.check_out_time}
                 onChange={(e) => setForm({ ...form, check_out_time: e.target.value })}
-                placeholder="17:15"
                 className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
               />
             </div>
@@ -626,15 +634,18 @@ export const ReportsPage: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-semibold text-zinc-700 mb-1">Status Laporan</label>
-              <select
+              <SearchableSelect
+                ariaLabel="Status laporan"
                 value={form.status}
-                onChange={(e) => setForm({ ...form, status: e.target.value as any })}
-                className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
-              >
-                <option value="draft">Draft</option>
-                <option value="submitted">Submitted</option>
-                <option value="verified">Terverifikasi</option>
-              </select>
+                options={[
+                  { value: 'draft', label: 'Draft' },
+                  { value: 'submitted', label: 'Submitted' },
+                  { value: 'verified', label: 'Terverifikasi' },
+                ]}
+                onChange={(value) =>
+                  setForm({ ...form, status: value as ActivityReport['status'] })
+                }
+              />
             </div>
             <div>
               <label className="block text-xs font-semibold text-zinc-700 mb-1">Catatan</label>

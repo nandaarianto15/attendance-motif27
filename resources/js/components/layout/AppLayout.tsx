@@ -7,6 +7,7 @@ import {
   CalendarDays,
   Camera,
   ChevronRight,
+  ClipboardCheck,
   ClipboardList,
   KeyRound,
   LayoutDashboard,
@@ -38,6 +39,7 @@ export const AppLayout: React.FC = () => {
   const { showToast } = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [hasActiveAttendance, setHasActiveAttendance] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -64,6 +66,29 @@ export const AppLayout: React.FC = () => {
     };
   }, [location.pathname]);
 
+  useEffect(() => {
+    if (!hasPermission('attendance.view')) return;
+
+    let mounted = true;
+    const loadCurrentAttendance = async () => {
+      try {
+        const res = await api.get('/attendances/current');
+        if (mounted) setHasActiveAttendance(Boolean(res.data.data));
+      } catch {
+        if (mounted) setHasActiveAttendance(false);
+      }
+    };
+
+    window.addEventListener('attendance-status-changed', loadCurrentAttendance);
+    loadCurrentAttendance();
+    const interval = setInterval(loadCurrentAttendance, 30000);
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+      window.removeEventListener('attendance-status-changed', loadCurrentAttendance);
+    };
+  }, [hasPermission, location.pathname]);
+
   const navItems = [
     { to: '/', label: 'Dashboard', icon: LayoutDashboard, perm: 'dashboard.view' },
     { to: '/events', label: 'Jadwal Roadshow', icon: CalendarDays, perm: 'events.view' },
@@ -76,22 +101,32 @@ export const AppLayout: React.FC = () => {
     { to: '/users', label: 'User & RBAC', icon: ShieldCheck, perm: 'users.manage' },
   ].filter((item) => hasPermission(item.perm) && !(item.hideForMember && isMember));
 
-  const bottomNavItems = isMember
-    ? [
-        { to: '/', label: 'Beranda', icon: LayoutDashboard, perm: 'dashboard.view' },
-        { to: '/events', label: 'Jadwal', icon: CalendarDays, perm: 'events.view' },
-        { to: '/attendance', label: 'Absensi', icon: Camera, perm: 'attendance.view' },
-        { to: '/reports', label: 'Laporan', icon: ClipboardList, perm: 'reports.view' },
-      ].filter((item) => hasPermission(item.perm))
-    : [
-        { to: '/', label: 'Beranda', icon: LayoutDashboard, perm: 'dashboard.view' },
-        { to: '/events', label: 'Jadwal', icon: CalendarDays, perm: 'events.view' },
-        { to: '/attendance', label: 'Absensi', icon: Camera, perm: 'attendance.view' },
-        { to: '/reports', label: 'Laporan', icon: ClipboardList, perm: 'reports.view' },
-        { to: '/monitoring', label: 'Rekap', icon: BarChart3, perm: 'reports.view' },
-      ].filter((item) => hasPermission(item.perm));
+  const bottomNavItems = [
+    { to: '/', label: 'Beranda', icon: LayoutDashboard, perm: 'dashboard.view' },
+    { to: '/events', label: 'Jadwal', icon: CalendarDays, perm: 'events.view' },
+    { to: '/attendance', label: 'Absensi', icon: ClipboardCheck, perm: 'attendance.view' },
+    { to: '/reports', label: 'Laporan', icon: ClipboardList, perm: 'reports.view' },
+  ].filter((item) => hasPermission(item.perm));
 
   const currentLabel = routeLabels[location.pathname] ?? 'Dashboard';
+  const renderBottomNavItem = (item: (typeof bottomNavItems)[number]) => {
+    const Icon = item.icon;
+    return (
+      <NavLink
+        key={item.to}
+        to={item.to}
+        end={item.to === '/'}
+        className={({ isActive }) =>
+          `flex flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 min-w-[54px] text-[10px] font-semibold transition-colors ${
+            isActive ? 'text-red-600 bg-red-50' : 'text-zinc-500 hover:text-zinc-900'
+          }`
+        }
+      >
+        <Icon className="h-4 w-4" />
+        <span>{item.label}</span>
+      </NavLink>
+    );
+  };
 
   const handleLogout = async () => {
     await logout();
@@ -258,7 +293,7 @@ export const AppLayout: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 pb-24 lg:pb-6 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 pb-28 lg:pb-6 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>
       </div>
@@ -266,29 +301,22 @@ export const AppLayout: React.FC = () => {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Navigasi Mobile"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-zinc-200 px-2 py-1.5"
+        className="fixed bottom-3 left-1/2 z-40 w-[calc(100%-1rem)] max-w-lg -translate-x-1/2 rounded-2xl border border-zinc-200 bg-white/95 px-2 py-1.5 shadow-lg shadow-zinc-900/10 backdrop-blur lg:hidden"
       >
-        <div className="flex items-center justify-around max-w-lg mx-auto">
-          {bottomNavItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.to === '/'}
-                className={({ isActive }) =>
-                  `flex flex-col items-center justify-center gap-0.5 rounded-xl px-3 py-1.5 min-w-[60px] text-[11px] font-semibold transition-colors ${
-                    isActive
-                      ? 'text-red-600 bg-red-50'
-                      : 'text-zinc-500 hover:text-zinc-900'
-                  }`
-                }
-              >
-                <Icon className="h-4 w-4" />
-                <span>{item.label}</span>
-              </NavLink>
-            );
-          })}
+        <div className="mx-auto flex items-center justify-around">
+          {bottomNavItems.slice(0, 2).map(renderBottomNavItem)}
+          {hasPermission('attendance.view') && (
+            <button
+              type="button"
+              onClick={() => navigate('/attendance?open=1')}
+              aria-label={hasActiveAttendance ? 'Buka check-out absensi' : 'Buka check-in absensi'}
+              className="relative -mt-7 flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-red-600 text-white shadow-lg shadow-red-600/30 transition-transform active:scale-95"
+            >
+              <Camera className="h-5 w-5" />
+              {hasActiveAttendance && <span className="absolute right-0 top-0 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-white" />}
+            </button>
+          )}
+          {bottomNavItems.slice(2).map(renderBottomNavItem)}
         </div>
       </nav>
 

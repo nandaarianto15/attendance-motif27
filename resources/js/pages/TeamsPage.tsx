@@ -9,6 +9,8 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SkeletonCard } from '@/components/ui/Skeleton';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { formatTime } from '@/lib/format';
+import { SearchableSelect } from '@/components/ui/SearchableSelect';
 
 const MEMBER_ROLES = ['PIC', 'Sales', 'Mekanik', 'Player', 'Singer', 'Crew'];
 
@@ -390,19 +392,19 @@ export const TeamsPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">PIC / Leader Team</label>
-              <select
+              <SearchableSelect
+                label="PIC / Leader Team"
                 value={form.pic_user_id}
-                onChange={(e) => setForm({ ...form, pic_user_id: e.target.value })}
-                className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
-              >
-                <option value="">-- Pilih PIC (Opsional) --</option>
-                {availableUsers.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} ({u.role?.display_name || 'User'})
-                  </option>
-                ))}
-              </select>
+                placeholder="Pilih PIC (opsional)"
+                options={[
+                  { value: '', label: 'Tanpa PIC' },
+                  ...availableUsers.map((u) => ({
+                    value: String(u.id),
+                    label: `${u.name} (${u.role?.display_name || 'User'})`,
+                  })),
+                ]}
+                onChange={(value) => setForm({ ...form, pic_user_id: value })}
+              />
             </div>
           </div>
 
@@ -523,17 +525,15 @@ export const TeamsPage: React.FC = () => {
           </div>
           <div>
             <label className="block text-xs font-semibold text-zinc-700 mb-1">Posisi / Role di Lapangan</label>
-            <select
+            <SearchableSelect
+              ariaLabel="Posisi atau role lapangan"
               value={quickForm.position}
-              onChange={(e) => setQuickForm({ ...quickForm, position: e.target.value })}
-              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
-            >
-              {MEMBER_ROLES.filter((r) => r !== 'PIC').map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
+              options={MEMBER_ROLES.filter((role) => role !== 'PIC').map((role) => ({
+                value: role,
+                label: role,
+              }))}
+              onChange={(value) => setQuickForm({ ...quickForm, position: value })}
+            />
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -576,17 +576,12 @@ export const TeamsPage: React.FC = () => {
           </div>
           <div>
             <label className="block text-xs font-semibold text-zinc-700 mb-1">Role dalam Team *</label>
-            <select
+            <SearchableSelect
+              ariaLabel="Role dalam team"
               value={memberForm.role_in_team}
-              onChange={(e) => setMemberForm({ ...memberForm, role_in_team: e.target.value })}
-              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
-            >
-              {MEMBER_ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
+              options={MEMBER_ROLES.map((role) => ({ value: role, label: role }))}
+              onChange={(value) => setMemberForm({ ...memberForm, role_in_team: value })}
+            />
           </div>
           <div>
             <label className="block text-xs font-semibold text-zinc-700 mb-1">Nomor HP (Wajib & Unik) *</label>
@@ -650,21 +645,22 @@ export const TeamsPage: React.FC = () => {
                 }}
                 className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs"
               />
-              <select
+              <SearchableSelect
+                ariaLabel="Filter anggota riwayat team"
                 value={histMemberId}
-                onChange={(e) => {
-                  setHistMemberId(e.target.value);
-                  loadHistory(historyTeam, { memberId: e.target.value });
+                placeholder="Semua Anggota"
+                options={[
+                  { value: '', label: 'Semua Anggota' },
+                  ...(historyTeam.members || []).map((member) => ({
+                    value: String(member.id),
+                    label: `${member.name} (${member.role_in_team})`,
+                  })),
+                ]}
+                onChange={(value) => {
+                  setHistMemberId(value);
+                  loadHistory(historyTeam, { memberId: value });
                 }}
-                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs"
-              >
-                <option value="">Semua Anggota</option>
-                {historyTeam.members?.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.role_in_team})
-                  </option>
-                ))}
-              </select>
+              />
               <button
                 type="button"
                 onClick={() => openHistory(historyTeam)}
@@ -723,13 +719,9 @@ export const TeamsPage: React.FC = () => {
                         {ev.attendance ? (
                           <p className="text-zinc-600 mt-0.5">
                             PIC: <b>{ev.attendance.personnel_name}</b> • In:{' '}
-                            {ev.attendance.check_in_at
-                              ? new Date(ev.attendance.check_in_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-                              : '-'}{' '}
+                            {formatTime(ev.attendance.check_in_at)}{' '}
                             • Out:{' '}
-                            {ev.attendance.check_out_at
-                              ? new Date(ev.attendance.check_out_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-                              : '-'}
+                            {formatTime(ev.attendance.check_out_at)}
                           </p>
                         ) : (
                           <p className="text-zinc-400 mt-0.5">Belum ada absensi</p>

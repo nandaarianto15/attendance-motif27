@@ -29,7 +29,7 @@ class DashboardController extends Controller
         $incompleteEventsCount = (clone $eventsQuery)
             ->whereIn('status', ['scheduled', 'ongoing'])
             ->get()
-            ->filter(fn ($e) => !$e->is_complete)
+            ->filter(fn ($e) => ! $e->is_complete)
             ->count();
 
         $eventIds = (clone $eventsQuery)->pluck('id');
@@ -40,7 +40,7 @@ class DashboardController extends Controller
         $reportCount = ActivityReport::whereIn('roadshow_event_id', $eventIds)->count();
 
         $upcomingEvents = (clone $eventsQuery)
-            ->with(['team', 'dealerRecord', 'personnel', 'attendances'])
+            ->with(['team', 'dealerRecord', 'personnel'])
             ->whereIn('status', ['scheduled', 'ongoing'])
             ->whereDate('event_date', '>=', $today)
             ->orderBy('event_date')
@@ -49,7 +49,7 @@ class DashboardController extends Controller
 
         // Performance summary based on period filter (daily, weekly, monthly, custom)
         $period = $request->string('period')->toString() ?: 'monthly';
-        if (!in_array($period, ['daily', 'weekly', 'monthly', 'custom'], true)) {
+        if (! in_array($period, ['daily', 'weekly', 'monthly', 'custom'], true)) {
             $period = 'monthly';
         }
         $dateFromParam = $request->string('date_from')->toString() ?: null;
@@ -70,10 +70,10 @@ class DashboardController extends Controller
             ->limit(5)
             ->get()
             ->map(fn ($a) => [
-                'id' => 'att-' . $a->id,
+                'id' => 'att-'.$a->id,
                 'kind' => 'attendance',
                 'title' => $a->status === 'completed' ? 'Check-Out Absensi' : 'Check-In Absensi',
-                'subtitle' => ($a->event?->name ?? $a->location_name) . ' • ' . $a->personnel_name,
+                'subtitle' => ($a->event?->name ?? $a->location_name).' • '.$a->personnel_name,
                 'timestamp' => $a->updated_at?->toIso8601String(),
                 'status' => $a->status,
             ]);
@@ -84,10 +84,10 @@ class DashboardController extends Controller
             ->limit(5)
             ->get()
             ->map(fn ($r) => [
-                'id' => 'rep-' . $r->id,
+                'id' => 'rep-'.$r->id,
                 'kind' => 'report',
                 'title' => 'Laporan Motif27',
-                'subtitle' => $r->event_name . ' • ' . ($r->submitter?->name ?? '-'),
+                'subtitle' => $r->event_name.' • '.($r->submitter?->name ?? '-'),
                 'timestamp' => $r->updated_at?->toIso8601String(),
                 'status' => $r->status,
             ]);
@@ -108,7 +108,7 @@ class DashboardController extends Controller
 
         // Member personal attendance & report summary (weekly, monthly, yearly)
         $statPeriod = $request->string('stat_period')->toString() ?: 'monthly';
-        if (!in_array($statPeriod, ['weekly', 'monthly', 'yearly'], true)) {
+        if (! in_array($statPeriod, ['weekly', 'monthly', 'yearly'], true)) {
             $statPeriod = 'monthly';
         }
         $memberSummary = $this->buildMemberSummary($user, $today, $statPeriod);
@@ -196,7 +196,7 @@ class DashboardController extends Controller
                 $buckets[$key] = [
                     'key' => $key,
                     'label' => $cursor->format('d/m'),
-                    'full_label' => $cursor->format('d M') . ' - ' . $weekEnd->format('d M Y'),
+                    'full_label' => $cursor->format('d M').' - '.$weekEnd->format('d M Y'),
                 ];
                 $cursor->addWeek();
             }
@@ -286,12 +286,27 @@ class DashboardController extends Controller
             ->orderByDesc('attendance_date')
             ->get();
 
+        $currentAttendance = Attendance::with(['event:id,name,event_code,event_date,start_time,end_time,location_name,area'])
+            ->where('submitted_by', $user->id)
+            ->where('status', 'checked_in')
+            ->latest('check_in_at')
+            ->first();
+
+        $teams = $user->teamMemberships()
+            ->where('is_active', true)
+            ->with('team:id,name,area')
+            ->get()
+            ->pluck('team')
+            ->filter()
+            ->unique('id')
+            ->values();
+
         $presentCount = $attendances->count();
         $lateCount = 0;
 
         foreach ($attendances as $att) {
             if ($att->check_in_at && $att->event?->start_time && $att->event?->event_date) {
-                $scheduledStart = Carbon::parse($att->event->event_date->format('Y-m-d') . ' ' . $att->event->start_time);
+                $scheduledStart = Carbon::parse($att->event->event_date->format('Y-m-d').' '.$att->event->start_time);
                 if ($scheduledStart->diffInMinutes($att->check_in_at, false) > 15) {
                     $lateCount++;
                 }
@@ -316,6 +331,8 @@ class DashboardController extends Controller
             'stat_period' => $statPeriod,
             'present_count' => $presentCount,
             'late_count' => $lateCount,
+            'current_attendance' => $currentAttendance,
+            'teams' => $teams,
             'recent_attendances' => $recentAttendances,
             'recent_reports' => $recentReports,
         ];

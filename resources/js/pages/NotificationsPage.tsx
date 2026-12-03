@@ -5,6 +5,7 @@ import { AppNotification } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { formatDateTime } from '@/lib/format';
 
 export const NotificationsPage: React.FC = () => {
   const { hasPermission } = useAuth();
@@ -107,7 +108,7 @@ export const NotificationsPage: React.FC = () => {
                   <p className="text-xs text-zinc-600 mt-1">{n.message}</p>
                 </div>
                 <span className="text-[11px] text-zinc-400 whitespace-nowrap">
-                  {new Date(n.created_at).toLocaleString('id-ID')}
+                  {formatDateTime(n.created_at)}
                 </span>
               </div>
             </div>

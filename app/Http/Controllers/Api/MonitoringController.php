@@ -13,6 +13,10 @@ class MonitoringController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        if ($request->user()->role?->name === 'member') {
+            return response()->json(['message' => 'Member tidak memiliki akses ke monitoring absensi team.'], 403);
+        }
+
         $events = $this->filteredEvents($request)->get();
         $personnelFilter = mb_strtolower(trim($request->string('personnel')->toString()));
 
@@ -50,7 +54,7 @@ class MonitoringController extends Controller
             $isLate = false;
             $lateMinutes = 0;
             if ($att && $att->check_in_at && $event->start_time) {
-                $scheduledStart = Carbon::parse($event->event_date->format('Y-m-d') . ' ' . $event->start_time);
+                $scheduledStart = Carbon::parse($event->event_date->format('Y-m-d').' '.$event->start_time);
                 $diff = $scheduledStart->diffInMinutes($att->check_in_at, false);
                 if ($diff > 15) {
                     $isLate = true;
@@ -124,13 +128,23 @@ class MonitoringController extends Controller
 
     public function exportPdf(Request $request, ExportService $exportService)
     {
+        if ($request->user()->role?->name === 'member') {
+            return response()->json(['message' => 'Member tidak memiliki akses ke monitoring absensi team.'], 403);
+        }
+
         $events = $this->filteredEvents($request)->get();
+
         return $exportService->exportRecapPdf($events, $request->all());
     }
 
     public function exportExcel(Request $request, ExportService $exportService)
     {
+        if ($request->user()->role?->name === 'member') {
+            return response()->json(['message' => 'Member tidak memiliki akses ke monitoring absensi team.'], 403);
+        }
+
         $events = $this->filteredEvents($request)->get();
+
         return $exportService->exportRecapExcel($events);
     }
 
@@ -148,12 +162,13 @@ class MonitoringController extends Controller
         // RBAC scope: prevent cross-team / IDOR data leaks
         $roleName = $user->role?->name;
         if ($roleName === 'pic') {
-            $query->whereHas('team', fn ($t) => $t->where('pic_user_id', $user->id));
-        } elseif ($roleName === 'member') {
             $query->where(function ($q) use ($user) {
-                $q->whereHas('team.members', fn ($m) => $m->where('user_id', $user->id))
+                $q->whereHas('team', fn ($t) => $t->where('pic_user_id', $user->id))
+                    ->orWhereHas('team.members', fn ($m) => $m->where('user_id', $user->id)->where('is_active', true))
                     ->orWhereHas('personnel', fn ($p) => $p->where('user_id', $user->id));
             });
+        } elseif (! in_array($roleName, ['super_admin', 'admin'], true)) {
+            $query->whereRaw('1 = 0');
         }
 
         if ($dateFrom = $request->string('date_from')->toString()) {

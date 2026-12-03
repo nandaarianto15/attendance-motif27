@@ -52,7 +52,7 @@ export const SearchableRegionSelect: React.FC<SearchableRegionSelectProps> = ({
 
   return (
     <div ref={wrapperRef} className="relative">
-      <label className="block text-xs font-semibold text-zinc-700 mb-1">
+      <label className="mb-1 block text-xs font-semibold text-zinc-700">
         {label} {required && '*'}
       </label>
       <div className="relative flex items-center">
@@ -74,7 +74,7 @@ export const SearchableRegionSelect: React.FC<SearchableRegionSelectProps> = ({
             if (!open) setOpen(true);
           }}
           placeholder={disabled ? 'Pilih wilayah di atas dahulu' : placeholder}
-          className="w-full rounded-xl border border-zinc-200 bg-white pl-3 pr-14 py-2 text-sm text-zinc-900 focus:border-red-500 focus:outline-none disabled:bg-zinc-100 disabled:text-zinc-400"
+          className="h-10 w-full rounded-xl border border-zinc-200 bg-white py-2 pl-3 pr-14 text-sm text-zinc-900 focus:border-red-500 focus:outline-none disabled:bg-zinc-100 disabled:text-zinc-400"
         />
         <div className="absolute right-2 flex items-center gap-1">
           {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-orange-500" />}
@@ -111,7 +111,7 @@ export const SearchableRegionSelect: React.FC<SearchableRegionSelectProps> = ({
       </div>
 
       {open && !disabled && (
-        <div className="absolute z-30 mt-1 w-full rounded-xl border border-zinc-200 bg-white shadow-lg max-h-52 overflow-y-auto">
+        <div className="absolute z-40 mt-1 max-h-60 w-full overflow-y-auto rounded-xl border border-zinc-200 bg-white py-1 shadow-lg">
           {loading ? (
             <div className="px-3 py-3 text-xs text-zinc-500 flex items-center gap-2">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-red-600" />
@@ -137,7 +137,7 @@ export const SearchableRegionSelect: React.FC<SearchableRegionSelectProps> = ({
                   setQuery('');
                   setOpen(false);
                 }}
-                className={`w-full text-left px-3 py-2 text-xs hover:bg-red-50 hover:text-red-700 transition-colors ${
+                className={`w-full px-3 py-2 text-left text-sm transition-colors hover:bg-red-50 hover:text-red-700 ${
                   value.toLowerCase() === opt.name.toLowerCase()
                     ? 'bg-red-50 font-semibold text-red-700'
                     : 'text-zinc-700'

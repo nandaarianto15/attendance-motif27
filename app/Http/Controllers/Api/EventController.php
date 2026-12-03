@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Attendance;
 use App\Models\Dealer;
 use App\Models\EventAssignmentLog;
 use App\Models\RoadshowEvent;
@@ -19,10 +18,10 @@ class EventController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
-        $query = RoadshowEvent::with(['team.pic', 'dealerRecord', 'personnel', 'attendances', 'activityReport']);
+        $query = RoadshowEvent::with(['team.pic', 'dealerRecord', 'personnel', 'activityReport']);
 
         // RBAC scope
-        if (!in_array($user->role?->name, ['super_admin', 'admin'], true)) {
+        if (! in_array($user->role?->name, ['super_admin', 'admin'], true)) {
             $query->where(function ($q) use ($user) {
                 $q->whereHas('team', fn ($t) => $t->where('pic_user_id', $user->id))
                     ->orWhereHas('team.members', fn ($m) => $m->where('user_id', $user->id))
@@ -33,6 +32,18 @@ class EventController extends Controller
         if ($request->boolean('assignable_only')) {
             $query->whereIn('status', ['scheduled', 'ongoing'])
                 ->whereDate('event_date', '>=', Carbon::today()->toDateString());
+        }
+
+        if ($request->boolean('attendance_ready')) {
+            $currentTime = Carbon::now()->format('H:i:s');
+            $query->whereIn('status', ['scheduled', 'ongoing'])
+                ->whereDate('event_date', Carbon::today()->toDateString())
+                ->where(function ($q) use ($currentTime) {
+                    $q->whereNull('start_time')->orWhere('start_time', '<=', $currentTime);
+                })
+                ->where(function ($q) use ($currentTime) {
+                    $q->whereNull('end_time')->orWhere('end_time', '>=', $currentTime);
+                });
         }
 
         if ($search = $request->string('search')->toString()) {
@@ -81,6 +92,7 @@ class EventController extends Controller
         }
 
         $perPage = min(max($request->integer('per_page', 12), 1), 100);
+
         return response()->json($query->paginate($perPage));
     }
 
@@ -88,15 +100,15 @@ class EventController extends Controller
     {
         $validated = $this->validateEvent($request);
 
-        if (!empty($validated['personnel']) && Carbon::parse($validated['event_date'])->lt(Carbon::today())) {
+        if (! empty($validated['personnel']) && Carbon::parse($validated['event_date'])->lt(Carbon::today())) {
             return response()->json([
                 'message' => 'Event dengan tanggal lampau tidak dapat diberikan penugasan baru.',
             ], 422);
         }
 
         $event = DB::transaction(function () use ($validated, $request) {
-            $dealer = !empty($validated['dealer_id']) ? Dealer::find($validated['dealer_id']) : null;
-            $code = 'RDS-' . now()->format('Ym') . '-' . strtoupper(Str::random(4));
+            $dealer = ! empty($validated['dealer_id']) ? Dealer::find($validated['dealer_id']) : null;
+            $code = 'RDS-'.now()->format('Ym').'-'.strtoupper(Str::random(4));
 
             $event = RoadshowEvent::create([
                 ...collect($validated)->except('personnel')->toArray(),
@@ -106,7 +118,7 @@ class EventController extends Controller
                 'created_by' => $request->user()->id,
             ]);
 
-            if (!empty($validated['personnel'])) {
+            if (! empty($validated['personnel'])) {
                 $this->syncPersonnel($event, $validated['personnel']);
             }
 
@@ -115,7 +127,7 @@ class EventController extends Controller
                 'team_id' => $event->team_id,
                 'changed_by' => $request->user()->id,
                 'action' => 'assigned',
-                'description' => 'Penugasan awal dibuat dengan ' . count($validated['personnel'] ?? []) . ' personil.',
+                'description' => 'Penugasan awal dibuat dengan '.count($validated['personnel'] ?? []).' personil.',
                 'snapshot' => $validated['personnel'] ?? [],
             ]);
 
@@ -130,19 +142,26 @@ class EventController extends Controller
 
     public function show(Request $request, RoadshowEvent $event): JsonResponse
     {
-        if (!$this->userCanAccessEvent($request->user(), $event)) {
+        if (! $this->userCanAccessEvent($request->user(), $event)) {
             return response()->json(['message' => 'Anda tidak memiliki akses ke event ini.'], 403);
         }
 
+        $attendances = $event->attendances()->with('members');
+        if ($request->user()->role?->name === 'member') {
+            $attendances->where('submitted_by', $request->user()->id);
+        }
+
         $event->load([
-            'team.members',
+            'team' => fn ($query) => $request->user()->role?->name === 'member'
+                ? $query->select('id', 'name', 'code', 'area', 'pic_user_id')
+                : $query->with('members'),
             'dealerRecord',
             'personnel',
-            'attendances.members',
             'activityReport.photos',
             'assignmentLogs.changer:id,name',
             'creator:id,name',
         ]);
+        $event->setRelation('attendances', $attendances->get());
 
         return response()->json(['data' => $event]);
     }
@@ -169,7 +188,7 @@ class EventController extends Controller
         }
 
         $event = DB::transaction(function () use ($request, $event, $validated, $isPastOrFinished, $teamChanged, $personnelSubmitted) {
-            $dealer = !empty($validated['dealer_id']) ? Dealer::find($validated['dealer_id']) : null;
+            $dealer = ! empty($validated['dealer_id']) ? Dealer::find($validated['dealer_id']) : null;
 
             $event->update([
                 ...collect($validated)->except('personnel')->toArray(),
@@ -177,14 +196,14 @@ class EventController extends Controller
                 'custom_team_name' => null,
             ]);
 
-            if ($personnelSubmitted && !$isPastOrFinished) {
+            if ($personnelSubmitted && ! $isPastOrFinished) {
                 $this->syncPersonnel($event, $validated['personnel'] ?? []);
                 EventAssignmentLog::create([
                     'roadshow_event_id' => $event->id,
                     'team_id' => $event->team_id,
                     'changed_by' => $request->user()->id,
                     'action' => $teamChanged ? 'team_changed' : 'updated',
-                    'description' => 'Penugasan personil diperbarui (' . count($validated['personnel'] ?? []) . ' personil).',
+                    'description' => 'Penugasan personil diperbarui ('.count($validated['personnel'] ?? []).' personil).',
                     'snapshot' => $validated['personnel'] ?? [],
                 ]);
             }
@@ -207,11 +226,12 @@ class EventController extends Controller
 
     public function attendanceStatus(Request $request, RoadshowEvent $event): JsonResponse
     {
-        if (!$this->userCanAccessEvent($request->user(), $event)) {
+        if (! $this->userCanAccessEvent($request->user(), $event)) {
             return response()->json(['message' => 'Anda tidak ditugaskan pada event ini.'], 403);
         }
 
-        $event->load(['team.members', 'dealerRecord', 'personnel', 'attendances.members']);
+        $allAttendances = $event->attendances()->with('members')->get();
+        $event->load(['team.members', 'dealerRecord', 'personnel']);
 
         $assignedMembers = $event->personnel->isNotEmpty()
             ? $event->personnel->map(fn ($p) => [
@@ -232,7 +252,10 @@ class EventController extends Controller
         $checkedInNames = collect();
         $checkedInMemberIds = collect();
 
-        foreach ($event->attendances as $att) {
+        foreach ($allAttendances as $att) {
+            if (! $att->check_in_at) {
+                continue;
+            }
             $checkedInNames->push(mb_strtolower(trim($att->personnel_name)));
             foreach ($att->members as $m) {
                 if ($m->team_member_id) {
@@ -252,11 +275,30 @@ class EventController extends Controller
             ];
         })->values();
 
+        if ($request->user()->role?->name === 'member') {
+            $membersWithStatus = $membersWithStatus
+                ->where('user_id', $request->user()->id)
+                ->values();
+        }
+
+        $myAttendance = $event->attendances()
+            ->where('submitted_by', $request->user()->id)
+            ->latest('check_in_at')
+            ->first();
+
+        $visibleAttendances = $request->user()->role?->name === 'member'
+            ? $allAttendances->where('submitted_by', $request->user()->id)->values()
+            : $allAttendances;
+        $event->setRelation('attendances', $visibleAttendances);
+        if ($request->user()->role?->name === 'member' && $event->team) {
+            $event->team->setRelation('members', collect());
+        }
+
         return response()->json([
             'event' => $event,
             'members' => $membersWithStatus,
-            'has_attendance' => $event->attendances->isNotEmpty(),
-            'active_attendance' => $event->attendances->first(),
+            'has_attendance' => $allAttendances->isNotEmpty(),
+            'active_attendance' => $myAttendance,
         ]);
     }
 
@@ -275,8 +317,8 @@ class EventController extends Controller
         return $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'event_date' => ['required', 'date'],
-            'start_time' => ['nullable', 'string', 'max:20'],
-            'end_time' => ['nullable', 'string', 'max:20'],
+            'start_time' => ['nullable', 'date_format:H:i,H:i:s'],
+            'end_time' => ['nullable', 'date_format:H:i,H:i:s'],
             'team_id' => ['required', 'exists:teams,id'],
             'dealer_id' => ['required', 'exists:dealers,id'],
             'dealer' => ['nullable', 'string', 'max:150'],

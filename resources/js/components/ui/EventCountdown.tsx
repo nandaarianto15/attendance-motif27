@@ -6,6 +6,7 @@ interface EventCountdownProps {
   startTime?: string | null;
   endTime?: string | null;
   status: string;
+  showSeconds?: boolean;
 }
 
 function parseLocalDateTime(dateStr: string, timeStr: string): Date {
@@ -19,13 +20,14 @@ export const EventCountdown: React.FC<EventCountdownProps> = ({
   startTime,
   endTime,
   status,
+  showSeconds = false,
 }) => {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    const timer = setInterval(() => setNowMs(Date.now()), showSeconds ? 1000 : 60000);
     return () => clearInterval(timer);
-  }, []);
+  }, [showSeconds]);
 
   if (status === 'completed') {
     return (
@@ -88,7 +90,7 @@ export const EventCountdown: React.FC<EventCountdownProps> = ({
   return (
     <span className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2 py-0.5 text-[11px] font-mono font-bold text-white shadow-xs">
       <Clock className="h-3 w-3" />
-      {hh}:{mm}:{ss}
+      {hh}:{mm}{showSeconds ? `:${ss}` : ''}
     </span>
   );
 };

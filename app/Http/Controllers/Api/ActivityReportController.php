@@ -14,13 +14,18 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 class ActivityReportController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
-        $query = ActivityReport::with(['event.team', 'attendance', 'submitter:id,name', 'photos']);
+        $relations = ['event.team', 'submitter:id,name', 'photos'];
+        if ($user->role?->name !== 'member') {
+            $relations[] = 'attendance';
+        }
+        $query = ActivityReport::with($relations);
 
         if ($user->role?->name === 'member') {
             $query->where('submitted_by', $user->id);
@@ -59,7 +64,7 @@ class ActivityReportController extends Controller
         $validated = $this->validateReport($request);
 
         $event = RoadshowEvent::with('team')->findOrFail($validated['roadshow_event_id']);
-        if (!$this->userCanAccessEvent($request->user(), $event)) {
+        if (! $this->userCanAccessEvent($request->user(), $event)) {
             return response()->json(['message' => 'Anda tidak ditugaskan pada event ini.'], 403);
         }
 
@@ -108,18 +113,22 @@ class ActivityReportController extends Controller
 
     public function show(Request $request, ActivityReport $report): JsonResponse
     {
-        if (!$this->userCanAccessReport($request->user(), $report)) {
+        if (! $this->userCanAccessReport($request->user(), $report)) {
             return response()->json(['message' => 'Anda tidak memiliki akses ke laporan ini.'], 403);
         }
 
-        $report->load(['event.team', 'attendance.members', 'photos', 'submitter:id,name,email']);
+        $relations = ['event.team', 'photos', 'submitter:id,name,email'];
+        if ($request->user()->role?->name !== 'member') {
+            $relations[] = 'attendance.members';
+        }
+        $report->load($relations);
 
         return response()->json(['data' => $report]);
     }
 
     public function update(Request $request, ActivityReport $report): JsonResponse
     {
-        if (!$this->userCanAccessReport($request->user(), $report, true)) {
+        if (! $this->userCanAccessReport($request->user(), $report, true)) {
             return response()->json(['message' => 'Anda tidak memiliki izin mengubah laporan ini.'], 403);
         }
 
@@ -139,7 +148,7 @@ class ActivityReportController extends Controller
                 'display_products' => $displayProducts,
             ]);
 
-            if (!empty($validated['remove_photo_ids'])) {
+            if (! empty($validated['remove_photo_ids'])) {
                 $ids = is_string($validated['remove_photo_ids'])
                     ? json_decode($validated['remove_photo_ids'], true)
                     : $validated['remove_photo_ids'];
@@ -178,7 +187,7 @@ class ActivityReportController extends Controller
 
     public function exportPdf(Request $request, ActivityReport $report, ExportService $exportService)
     {
-        if (!$this->userCanAccessReport($request->user(), $report)) {
+        if (! $this->userCanAccessReport($request->user(), $report)) {
             return response()->json(['message' => 'Anda tidak memiliki akses mengekspor laporan ini.'], 403);
         }
 
@@ -187,7 +196,7 @@ class ActivityReportController extends Controller
 
     public function exportExcel(Request $request, ActivityReport $report, ExportService $exportService)
     {
-        if (!$this->userCanAccessReport($request->user(), $report)) {
+        if (! $this->userCanAccessReport($request->user(), $report)) {
             return response()->json(['message' => 'Anda tidak memiliki akses mengekspor laporan ini.'], 403);
         }
 
@@ -196,6 +205,19 @@ class ActivityReportController extends Controller
 
     private function validateReport(Request $request, ?int $ignoreId = null): array
     {
+        $displayProducts = $request->input('display_products');
+        if (is_string($displayProducts) && $displayProducts !== '') {
+            try {
+                $request->merge([
+                    'display_products' => json_decode($displayProducts, true, 512, JSON_THROW_ON_ERROR),
+                ]);
+            } catch (\JsonException) {
+                throw ValidationException::withMessages([
+                    'display_products' => 'Format daftar produk tidak valid.',
+                ]);
+            }
+        }
+
         return $request->validate([
             'roadshow_event_id' => ['required', 'exists:roadshow_events,id'],
             'attendance_id' => ['nullable', 'exists:attendances,id'],
@@ -206,22 +228,24 @@ class ActivityReportController extends Controller
             'dealer' => ['nullable', 'string', 'max:150'],
             'district' => ['nullable', 'string', 'max:120'],
             'regency' => ['nullable', 'string', 'max:120'],
-            'mechanics_count' => ['required', 'string', 'max:50'],
-            'visitors_count' => ['required', 'string', 'max:50'],
-            'motorkux_downloads' => ['required', 'string', 'max:50'],
-            'service_count' => ['required', 'string', 'max:50'],
-            'hot_prospect' => ['required', 'string', 'max:50'],
-            'deal_on_spot' => ['required', 'string', 'max:50'],
-            'sales_count' => ['required', 'string', 'max:50'],
-            'qr_scan_count' => ['required', 'string', 'max:50'],
-            'test_ride_count' => ['required', 'string', 'max:50'],
-            'display_products' => ['nullable'],
+            'mechanics_count' => ['required', 'integer', 'min:0'],
+            'visitors_count' => ['required', 'integer', 'min:0'],
+            'motorkux_downloads' => ['required', 'integer', 'min:0'],
+            'service_count' => ['required', 'integer', 'min:0'],
+            'hot_prospect' => ['required', 'integer', 'min:0'],
+            'deal_on_spot' => ['required', 'integer', 'min:0'],
+            'sales_count' => ['required', 'integer', 'min:0'],
+            'qr_scan_count' => ['required', 'integer', 'min:0'],
+            'test_ride_count' => ['required', 'integer', 'min:0'],
+            'display_products' => ['nullable', 'array'],
+            'display_products.*.name' => ['required', 'string', 'max:150'],
+            'display_products.*.unit_count' => ['nullable', 'integer', 'min:0'],
             'player_name' => ['nullable', 'string', 'max:150'],
             'player_phone' => ['nullable', 'string', 'max:40'],
             'singer_name' => ['nullable', 'string', 'max:150'],
             'singer_phone' => ['nullable', 'string', 'max:40'],
-            'check_in_time' => ['nullable', 'string', 'max:30'],
-            'check_out_time' => ['nullable', 'string', 'max:30'],
+            'check_in_time' => ['nullable', 'date_format:H:i,H:i:s'],
+            'check_out_time' => ['nullable', 'date_format:H:i,H:i:s'],
             'notes' => ['nullable', 'string'],
             'status' => ['nullable', 'in:draft,submitted,verified'],
             'photos' => ['nullable', 'array'],
@@ -232,7 +256,7 @@ class ActivityReportController extends Controller
 
     private function storePhotos(Request $request, ActivityReport $report): void
     {
-        if (!$request->hasFile('photos')) {
+        if (! $request->hasFile('photos')) {
             return;
         }
 
@@ -253,7 +277,7 @@ class ActivityReportController extends Controller
         }
 
         return $event->team?->pic_user_id === $user->id
-            || ($event->team && $event->team->members()->where('user_id', $user->id)->exists())
+            || ($event->team && $event->team->members()->where('user_id', $user->id)->where('is_active', true)->exists())
             || $event->personnel()->where('user_id', $user->id)->exists();
     }
 

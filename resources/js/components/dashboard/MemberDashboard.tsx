@@ -10,9 +10,10 @@ import {
   LogIn,
   MapPin,
 } from 'lucide-react';
-import { Attendance, ActivityReport, RoadshowEvent, User } from '@/types';
+import { Attendance, ActivityReport, RoadshowEvent, Team, User } from '@/types';
 import { EventCountdown } from '@/components/ui/EventCountdown';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { formatClockTime, formatTime } from '@/lib/format';
 
 export type StatPeriod = 'weekly' | 'monthly' | 'yearly';
 
@@ -20,6 +21,8 @@ export interface MemberSummaryData {
   stat_period: StatPeriod;
   present_count: number;
   late_count: number;
+  current_attendance: Attendance | null;
+  teams: Team[];
   recent_attendances: Attendance[];
   recent_reports: ActivityReport[];
 }
@@ -61,20 +64,16 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
     month: 'long',
     year: 'numeric',
   });
-  const formattedTime = now.toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const formattedTime = formatClockTime(now);
 
-  const activeCheckIn = memberSummary.recent_attendances.find((a) => a.status === 'checked_in');
+  const activeCheckIn = memberSummary.current_attendance;
 
   return (
     <div className="space-y-4">
       {/* Greeting & Live Clock Card */}
       <div className="rounded-2xl bg-zinc-900 text-white p-5 relative overflow-hidden shadow-md">
         <div className="absolute -right-10 -top-10 h-32 w-32 rounded-full bg-red-600/25 blur-2xl" />
-        <div className="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="relative flex flex-row items-start justify-between gap-3">
           <div>
             <p className="text-xs font-medium text-orange-400">{formattedDate}</p>
             <h1 className="text-lg sm:text-xl font-bold mt-0.5">
@@ -84,8 +83,7 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
               {user.role?.display_name || 'Member'} {user.position ? `• ${user.position}` : ''}
             </p>
           </div>
-          <div className="inline-flex items-center gap-2 self-start sm:self-center rounded-xl bg-zinc-800/90 border border-zinc-700 px-3.5 py-2 font-mono text-sm font-bold text-orange-300">
-            <Clock className="h-4 w-4 text-red-500" />
+          <div className="inline-flex shrink-0 items-center rounded-xl border border-zinc-700 bg-zinc-800/90 px-3.5 py-2 font-mono text-sm font-bold text-orange-300">
             {formattedTime}
           </div>
         </div>
@@ -94,7 +92,7 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
         <div className="relative mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <button
             type="button"
-            onClick={() => navigate('/attendance')}
+            onClick={() => navigate('/attendance?open=1')}
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.99] px-4 py-3 text-sm font-bold text-white shadow-lg shadow-red-600/25 transition-all"
           >
             <Camera className="h-4 w-4" />
@@ -108,6 +106,22 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
             Laporan Saya
           </Link>
         </div>
+      </div>
+
+      <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
+        <h2 className="text-sm font-bold text-zinc-900">Team Saya</h2>
+        {memberSummary.teams.length === 0 ? (
+          <p className="mt-2 text-xs text-zinc-500">Akun Anda belum tergabung dalam team.</p>
+        ) : (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {memberSummary.teams.map((team) => (
+              <div key={team.id} className="rounded-xl border border-red-100 bg-red-50/60 px-3 py-2">
+                <p className="text-xs font-semibold text-zinc-900">{team.name}</p>
+                {team.area && <p className="mt-0.5 text-[11px] text-zinc-500">{team.area}</p>}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Attendance Summary + Weekly / Monthly / Yearly Filter */}
@@ -185,6 +199,7 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
                       startTime={ev.start_time}
                       endTime={ev.end_time}
                       status={ev.status}
+                      showSeconds
                     />
                   </div>
                   <p className="text-xs font-bold text-zinc-900 mt-1 truncate">{ev.name}</p>

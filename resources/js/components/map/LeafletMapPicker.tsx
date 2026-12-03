@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import axios from 'axios';
 import L from 'leaflet';
 import { Crosshair, Loader2, MapPin } from 'lucide-react';
 import api from '@/lib/api';
@@ -43,27 +44,45 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
+  const reverseGeocodeControllerRef = useRef<AbortController | null>(null);
   const [geocoding, setGeocoding] = useState(false);
 
   const reverseGeocode = async (lat: number, lng: number) => {
     if (!onAddressResolved) return;
+    reverseGeocodeControllerRef.current?.abort();
+    const controller = new AbortController();
+    reverseGeocodeControllerRef.current = controller;
     setGeocoding(true);
     try {
-      const res = await api.get('/regions/reverse-geocode', { params: { lat, lng } });
+      const res = await api.get('/regions/reverse-geocode', {
+        params: { lat, lng },
+        signal: controller.signal,
+      });
       const data = res.data?.data;
-      if (data) {
-        onAddressResolved({
-          province: data.province || '',
-          regency: data.regency || '',
-          district: data.district || '',
-          village: data.village || '',
-          address: data.address || '',
-        });
+      if (!data) {
+        onGeocodeError?.(res.data?.message || 'Alamat tidak ditemukan. Koordinat map tetap tersimpan.');
+        return;
       }
-    } catch {
-      onGeocodeError?.('Alamat tidak ditemukan untuk titik ini. Data alamat sebelumnya dipertahankan.');
+
+      onAddressResolved({
+        province: data.province || '',
+        regency: data.regency || '',
+        district: data.district || '',
+        village: data.village || '',
+        address: data.address || '',
+      });
+    } catch (error) {
+      if (axios.isCancel(error)) return;
+
+      const message = axios.isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message || 'Layanan pencarian alamat tidak tersedia. Koordinat map tetap tersimpan.'
+        : 'Terjadi kesalahan saat mencari alamat. Koordinat map tetap tersimpan.';
+      onGeocodeError?.(message);
     } finally {
-      setGeocoding(false);
+      if (reverseGeocodeControllerRef.current === controller) {
+        reverseGeocodeControllerRef.current = null;
+        setGeocoding(false);
+      }
     }
   };
 
@@ -127,6 +146,8 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
     setTimeout(() => map.invalidateSize(), 200);
 
     return () => {
+      reverseGeocodeControllerRef.current?.abort();
+      reverseGeocodeControllerRef.current = null;
       map.remove();
       mapRef.current = null;
       markerRef.current = null;

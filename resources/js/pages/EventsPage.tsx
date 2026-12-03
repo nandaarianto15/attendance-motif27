@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import axios from 'axios';
 import {
   AlertCircle,
   BellRing,
@@ -26,6 +27,8 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { EventCountdown } from '@/components/ui/EventCountdown';
 import { LeafletMapPicker, ReverseGeocodeAddress } from '@/components/map/LeafletMapPicker';
 import { RegionOption, SearchableRegionSelect } from '@/components/ui/SearchableRegionSelect';
+import { SearchableSelect } from '@/components/ui/SearchableSelect';
+import { formatTime } from '@/lib/format';
 
 const ROLES = ['PIC', 'Sales', 'Mekanik', 'Player', 'Singer', 'Crew'];
 const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -79,6 +82,10 @@ export const EventsPage: React.FC = () => {
   const [editingEvent, setEditingEvent] = useState<RoadshowEvent | null>(null);
   const [form, setForm] = useState({ ...emptyForm });
   const [saving, setSaving] = useState(false);
+  const [geocodingAddress, setGeocodingAddress] = useState(false);
+  const regionGeocodeControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => regionGeocodeControllerRef.current?.abort(), []);
 
   // Detail Modal
   const [detailEvent, setDetailEvent] = useState<RoadshowEvent | null>(null);
@@ -126,7 +133,8 @@ export const EventsPage: React.FC = () => {
       const list: RegionOption[] = res.data.data || [];
       setProvinces(list);
       return list;
-    } catch {
+    } catch (error) {
+      showRegionLoadError('daftar provinsi', error);
       return [];
     } finally {
       setLoadingRegions((prev) => ({ ...prev, provinces: false }));
@@ -144,7 +152,8 @@ export const EventsPage: React.FC = () => {
       const list: RegionOption[] = res.data.data || [];
       setRegencies(list);
       return list;
-    } catch {
+    } catch (error) {
+      showRegionLoadError('daftar kabupaten/kota', error);
       return [];
     } finally {
       setLoadingRegions((prev) => ({ ...prev, regencies: false }));
@@ -162,7 +171,8 @@ export const EventsPage: React.FC = () => {
       const list: RegionOption[] = res.data.data || [];
       setDistricts(list);
       return list;
-    } catch {
+    } catch (error) {
+      showRegionLoadError('daftar kecamatan', error);
       return [];
     } finally {
       setLoadingRegions((prev) => ({ ...prev, districts: false }));
@@ -180,36 +190,95 @@ export const EventsPage: React.FC = () => {
       const list: RegionOption[] = res.data.data || [];
       setVillages(list);
       return list;
-    } catch {
+    } catch (error) {
+      showRegionLoadError('daftar kelurahan/desa', error);
       return [];
     } finally {
       setLoadingRegions((prev) => ({ ...prev, villages: false }));
     }
   };
 
-  const geocodeRegionToMap = async (parts: string[]) => {
-    const clean = parts.filter(Boolean);
-    if (clean.length === 0) return;
-    const primary = clean.join(', ') + ', Indonesia';
-    const fallback1 = clean.slice(1).join(', ') + (clean.length > 1 ? ', Indonesia' : '');
-    const fallback2 = clean[clean.length - 1] + ', Indonesia';
+  const cancelRegionGeocode = () => {
+    regionGeocodeControllerRef.current?.abort();
+    regionGeocodeControllerRef.current = null;
+    setGeocodingAddress(false);
+  };
+
+  const geocodeRegionToMap = async (
+    parts: string[],
+    address = '',
+    locationName = ''
+  ) => {
+    const clean = parts.map((part) => part.trim()).filter(Boolean);
+    const queryCandidates = [
+      [address, locationName, ...clean],
+      [locationName, ...clean],
+      clean,
+      clean.slice(1),
+      clean.slice(2),
+    ]
+      .map((queryParts) => queryParts.map((part) => part.trim()).filter(Boolean))
+      .filter((queryParts) => queryParts.length > 0)
+      .map((queryParts) => `${queryParts.join(', ')}, Indonesia`)
+      .filter((query, index, queries) => queries.indexOf(query) === index);
+
+    if (queryCandidates.length === 0) return;
+
+    cancelRegionGeocode();
+    const controller = new AbortController();
+    regionGeocodeControllerRef.current = controller;
+    setGeocodingAddress(true);
 
     try {
       const res = await api.get('/regions/geocode', {
-        params: { q: primary, fallback_q: fallback1, fallback_q2: fallback2 },
+        params: {
+          q: queryCandidates[0],
+          fallback_q: queryCandidates[1],
+          fallback_q2: queryCandidates[2],
+        },
+        signal: controller.signal,
       });
       const hit = res.data?.data;
-      if (hit?.lat && hit?.lng) {
+      if (typeof hit?.lat === 'number' && typeof hit?.lng === 'number') {
         setForm((prev) => ({
           ...prev,
           latitude: hit.lat,
           longitude: hit.lng,
           address: prev.address || hit.display_name || clean.join(', '),
         }));
+      } else {
+        showToast(
+          'warning',
+          'Koordinat Tidak Ditemukan',
+          res.data?.message || 'Alamat ini belum memiliki hasil koordinat. Anda tetap dapat memilih titik pada map.'
+        );
       }
-    } catch {
-      showToast('warning', 'Koordinat Tidak Ditemukan', 'Lokasi wilayah tidak ditemukan di peta. Koordinat sebelumnya dipertahankan.');
+    } catch (error) {
+      if (axios.isCancel(error)) return;
+
+      const message = axios.isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message || 'Layanan pencarian lokasi tidak dapat dihubungi. Anda tetap dapat memilih titik pada map.'
+        : 'Terjadi kesalahan saat mencari lokasi. Anda tetap dapat memilih titik pada map.';
+      const isProviderUnavailable = axios.isAxiosError(error) && (error.response?.status ?? 0) >= 500;
+      showToast(
+        isProviderUnavailable ? 'error' : 'warning',
+        'Pencarian Lokasi Gagal',
+        message
+      );
+    } finally {
+      if (regionGeocodeControllerRef.current === controller) {
+        regionGeocodeControllerRef.current = null;
+        setGeocodingAddress(false);
+      }
     }
+  };
+
+  const showRegionLoadError = (regionName: string, error: unknown) => {
+    const detail = axios.isAxiosError<{ message?: string }>(error)
+      ? error.response?.data?.message || error.message
+      : 'Terjadi kesalahan yang tidak diketahui.';
+
+    showToast('error', 'Gagal Memuat Wilayah', `Tidak dapat memuat ${regionName}. ${detail}`);
   };
 
   const loadMasterData = async () => {
@@ -290,8 +359,8 @@ export const EventsPage: React.FC = () => {
     setForm({
       name: ev.name,
       event_date: ev.event_date,
-      start_time: ev.start_time || '',
-      end_time: ev.end_time || '',
+      start_time: ev.start_time ? formatTime(ev.start_time) : '',
+      end_time: ev.end_time ? formatTime(ev.end_time) : '',
       team_id: ev.team_id || '',
       dealer_id: ev.dealer_id || '',
       area: ev.area,
@@ -370,15 +439,15 @@ export const EventsPage: React.FC = () => {
 
     setForm((prev) => ({
       ...prev,
-      province: matchedProv?.name || addr.province || prev.province,
-      province_id: matchedProv?.id || prev.province_id,
-      regency: matchedReg?.name || addr.regency || prev.regency,
-      regency_id: matchedReg?.id || prev.regency_id,
-      district: matchedDist?.name || addr.district || prev.district,
-      district_id: matchedDist?.id || prev.district_id,
-      village: matchedVil?.name || addr.village || prev.village,
-      village_id: matchedVil?.id || prev.village_id,
-      address: addr.address || prev.address,
+      province: matchedProv?.name || addr.province || '',
+      province_id: matchedProv?.id || '',
+      regency: matchedReg?.name || addr.regency || '',
+      regency_id: matchedReg?.id || '',
+      district: matchedDist?.name || addr.district || '',
+      district_id: matchedDist?.id || '',
+      village: matchedVil?.name || addr.village || '',
+      village_id: matchedVil?.id || '',
+      address: addr.address || '',
     }));
   };
 
@@ -465,7 +534,12 @@ export const EventsPage: React.FC = () => {
     }
   };
 
-  const uniqueAreas = Array.from(new Set(teams.map((t) => t.area).filter(Boolean) as string[]));
+  const uniqueAreas = Array.from(
+    new Set([
+      ...teams.map((team) => team.area).filter(Boolean),
+      ...events.map((event) => event.area).filter(Boolean),
+    ] as string[])
+  );
 
   const calendarGroups = events.reduce<Record<string, RoadshowEvent[]>>((acc, ev) => {
     acc[ev.event_date] = acc[ev.event_date] || [];
@@ -552,58 +626,56 @@ export const EventsPage: React.FC = () => {
               setSearch(e.target.value);
             }}
             placeholder="Cari event, dealer, lokasi..."
-            className="w-full rounded-xl border border-zinc-200 bg-zinc-50 pl-9 pr-3 py-2 text-xs focus:border-red-500 focus:bg-white focus:outline-none"
+            className="h-10 w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2 pl-9 pr-3 text-sm focus:border-red-500 focus:bg-white focus:outline-none"
           />
         </div>
-        <select
+        <SearchableSelect
+          ariaLabel="Filter area"
           value={areaFilter}
-          onChange={(e) => {
+          placeholder="Semua Area"
+          options={[
+            { value: '', label: 'Semua Area' },
+            ...uniqueAreas.map((area) => ({ value: area, label: area })),
+          ]}
+          onChange={(value) => {
             setPage(1);
-            setAreaFilter(e.target.value);
+            setAreaFilter(value);
           }}
-          className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs focus:border-red-500 focus:bg-white focus:outline-none"
-        >
-          <option value="">Semua Area</option>
-          {uniqueAreas.map((a) => (
-            <option key={a} value={a}>
-              {a}
-            </option>
-          ))}
-        </select>
-        <select
+        />
+        <SearchableSelect
+          ariaLabel="Filter team"
           value={teamFilter}
-          onChange={(e) => {
+          placeholder="Semua Team"
+          options={[
+            { value: '', label: 'Semua Team' },
+            ...teams.map((team) => ({ value: String(team.id), label: team.name })),
+          ]}
+          onChange={(value) => {
             setPage(1);
-            setTeamFilter(e.target.value);
+            setTeamFilter(value);
           }}
-          className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs focus:border-red-500 focus:bg-white focus:outline-none"
-        >
-          <option value="">Semua Team</option>
-          {teams.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
-        <select
+        />
+        <SearchableSelect
+          ariaLabel="Filter status"
           value={statusFilter}
-          onChange={(e) => {
+          placeholder="Semua Status"
+          options={[
+            { value: '', label: 'Semua Status' },
+            { value: 'scheduled', label: 'Terjadwal' },
+            { value: 'ongoing', label: 'Berlangsung' },
+            { value: 'completed', label: 'Selesai' },
+            { value: 'cancelled', label: 'Dibatalkan' },
+          ]}
+          onChange={(value) => {
             setPage(1);
-            setStatusFilter(e.target.value);
+            setStatusFilter(value);
           }}
-          className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs focus:border-red-500 focus:bg-white focus:outline-none"
-        >
-          <option value="">Semua Status</option>
-          <option value="scheduled">Terjadwal</option>
-          <option value="ongoing">Berlangsung</option>
-          <option value="completed">Selesai</option>
-          <option value="cancelled">Dibatalkan</option>
-        </select>
+        />
         <button
           type="button"
           onClick={handleResetFilters}
           disabled={!hasActiveFilters}
-          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-700 transition-colors hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-45"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           Reset Filter
@@ -689,7 +761,7 @@ export const EventsPage: React.FC = () => {
                     <td className="px-4 py-3.5 whitespace-nowrap">
                       <p className="font-medium text-zinc-900">{ev.event_date}</p>
                       <p className="text-[11px] text-zinc-500">
-                        {ev.start_time ? `${ev.start_time} - ${ev.end_time || '?'}` : 'Jam belum diatur'}
+                        {ev.start_time ? `${formatTime(ev.start_time)} - ${formatTime(ev.end_time)}` : 'Jam belum diatur'}
                       </p>
                       <div className="mt-1">
                         <EventCountdown
@@ -845,37 +917,33 @@ export const EventsPage: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-zinc-700 mb-1">Pilih Team *</label>
-              <select
+              <SearchableSelect
+                ariaLabel="Pilih Team"
                 required
                 disabled={isEditingFinishedOrPast}
                 value={form.team_id}
-                onChange={(e) => handleTeamSelect(e.target.value)}
-                className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm focus:border-red-500 focus:outline-none disabled:bg-zinc-100"
-              >
-                <option value="">-- Pilih Team dari Manajemen Team --</option>
-                {teams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({t.area || 'Semua Area'})
-                  </option>
-                ))}
-              </select>
+                placeholder="Cari team..."
+                options={teams.map((team) => ({
+                  value: String(team.id),
+                  label: `${team.name} (${team.area || 'Semua Area'})`,
+                }))}
+                onChange={handleTeamSelect}
+              />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-zinc-700 mb-1">Pilih Dealer *</label>
-              <select
+              <SearchableSelect
+                ariaLabel="Pilih Dealer"
                 required
                 value={form.dealer_id}
-                onChange={(e) => setForm({ ...form, dealer_id: e.target.value })}
-                className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm focus:border-red-500 focus:outline-none"
-              >
-                <option value="">-- Pilih Dealer --</option>
-                {dealers.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
+                placeholder="-- Pilih Dealer --"
+                options={[
+                  { value: '', label: '-- Pilih Dealer --' },
+                  ...dealers.map((dealer) => ({ value: String(dealer.id), label: dealer.name })),
+                ]}
+                onChange={(value) => setForm({ ...form, dealer_id: value })}
+              />
             </div>
 
             <div>
@@ -883,11 +951,15 @@ export const EventsPage: React.FC = () => {
               <input
                 type="text"
                 required
+                list="event-area-options"
                 value={form.area}
                 onChange={(e) => setForm({ ...form, area: e.target.value })}
                 className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm focus:border-red-500 focus:outline-none"
                 placeholder="Contoh: Bandung Raya"
               />
+              <datalist id="event-area-options">
+                {uniqueAreas.map((option) => <option key={option} value={option} />)}
+              </datalist>
             </div>
 
             <div>
@@ -909,7 +981,10 @@ export const EventsPage: React.FC = () => {
             <LeafletMapPicker
               latitude={form.latitude}
               longitude={form.longitude}
-              onChange={(lat, lng) => setForm((prev) => ({ ...prev, latitude: lat, longitude: lng }))}
+              onChange={(lat, lng) => {
+                cancelRegionGeocode();
+                setForm((prev) => ({ ...prev, latitude: lat, longitude: lng }));
+              }}
               onAddressResolved={handleAddressResolved}
               onGeocodeError={(msg) => showToast('warning', 'Geocoding Map', msg)}
             />
@@ -930,6 +1005,7 @@ export const EventsPage: React.FC = () => {
                 loading={loadingRegions.provinces}
                 placeholder="Cari atau ketik Provinsi..."
                 onSelect={(opt) => {
+                  cancelRegionGeocode();
                   setForm((prev) => ({
                     ...prev,
                     province: opt.name,
@@ -944,9 +1020,9 @@ export const EventsPage: React.FC = () => {
                   setDistricts([]);
                   setVillages([]);
                   fetchRegencies(opt.id);
-                  geocodeRegionToMap([opt.name]);
                 }}
-                onTextChange={(txt) =>
+                onTextChange={(txt) => {
+                  cancelRegionGeocode();
                   setForm((prev) => ({
                     ...prev,
                     province: txt,
@@ -957,9 +1033,10 @@ export const EventsPage: React.FC = () => {
                     district_id: '',
                     village: '',
                     village_id: '',
-                  }))
-                }
+                  }));
+                }}
                 onClear={() => {
+                  cancelRegionGeocode();
                   setRegencies([]);
                   setDistricts([]);
                   setVillages([]);
@@ -986,6 +1063,7 @@ export const EventsPage: React.FC = () => {
                 disabled={!form.province}
                 placeholder="Cari Kabupaten / Kota..."
                 onSelect={(opt) => {
+                  cancelRegionGeocode();
                   setForm((prev) => ({
                     ...prev,
                     regency: opt.name,
@@ -997,9 +1075,9 @@ export const EventsPage: React.FC = () => {
                   }));
                   setVillages([]);
                   fetchDistricts(opt.id);
-                  geocodeRegionToMap([opt.name, form.province]);
                 }}
-                onTextChange={(txt) =>
+                onTextChange={(txt) => {
+                  cancelRegionGeocode();
                   setForm((prev) => ({
                     ...prev,
                     regency: txt,
@@ -1008,9 +1086,10 @@ export const EventsPage: React.FC = () => {
                     district_id: '',
                     village: '',
                     village_id: '',
-                  }))
-                }
+                  }));
+                }}
                 onClear={() => {
+                  cancelRegionGeocode();
                   setDistricts([]);
                   setVillages([]);
                   setForm((prev) => ({
@@ -1034,6 +1113,7 @@ export const EventsPage: React.FC = () => {
                 disabled={!form.regency}
                 placeholder="Cari Kecamatan..."
                 onSelect={(opt) => {
+                  cancelRegionGeocode();
                   setForm((prev) => ({
                     ...prev,
                     district: opt.name,
@@ -1042,18 +1122,19 @@ export const EventsPage: React.FC = () => {
                     village_id: '',
                   }));
                   fetchVillages(opt.id);
-                  geocodeRegionToMap([opt.name, form.regency, form.province]);
                 }}
-                onTextChange={(txt) =>
+                onTextChange={(txt) => {
+                  cancelRegionGeocode();
                   setForm((prev) => ({
                     ...prev,
                     district: txt,
                     district_id: '',
                     village: '',
                     village_id: '',
-                  }))
-                }
+                  }));
+                }}
                 onClear={() => {
+                  cancelRegionGeocode();
                   setVillages([]);
                   setForm((prev) => ({
                     ...prev,
@@ -1079,14 +1160,20 @@ export const EventsPage: React.FC = () => {
                     village: opt.name,
                     village_id: opt.id,
                   }));
-                  geocodeRegionToMap([opt.name, form.district, form.regency, form.province]);
+                  geocodeRegionToMap(
+                    [opt.name, form.district, form.regency, form.province],
+                    form.address,
+                    form.location_name
+                  );
                 }}
-                onTextChange={(txt) =>
-                  setForm((prev) => ({ ...prev, village: txt, village_id: '' }))
-                }
-                onClear={() =>
-                  setForm((prev) => ({ ...prev, village: '', village_id: '' }))
-                }
+                onTextChange={(txt) => {
+                  cancelRegionGeocode();
+                  setForm((prev) => ({ ...prev, village: txt, village_id: '' }));
+                }}
+                onClear={() => {
+                  cancelRegionGeocode();
+                  setForm((prev) => ({ ...prev, village: '', village_id: '' }));
+                }}
               />
 
               <div className="sm:col-span-2">
@@ -1098,6 +1185,22 @@ export const EventsPage: React.FC = () => {
                   onChange={(e) => setForm({ ...form, address: e.target.value })}
                   className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm"
                 />
+                <div className="mt-2 flex justify-end">
+                  <button
+                    type="button"
+                    disabled={geocodingAddress || ![form.address, form.location_name, form.village, form.district, form.regency, form.province].some((part) => part.trim())}
+                    onClick={() =>
+                      geocodeRegionToMap(
+                        [form.village, form.district, form.regency, form.province],
+                        form.address,
+                        form.location_name
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {geocodingAddress ? 'Mencari lokasi...' : 'Cari Lokasi pada Map'}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1137,30 +1240,25 @@ export const EventsPage: React.FC = () => {
                   value={customPersonName}
                   onChange={(e) => setCustomPersonName(e.target.value)}
                   placeholder="Nama personil"
-                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs"
+                  className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-sm"
                 />
-                <select
+                <SearchableSelect
+                  ariaLabel="Role personil"
                   value={customPersonRole}
-                  onChange={(e) => setCustomPersonRole(e.target.value)}
-                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs"
-                >
-                  {ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
+                  options={ROLES.map((role) => ({ value: role, label: role }))}
+                  onChange={setCustomPersonRole}
+                />
                 <input
                   type="text"
                   value={customPersonPhone}
                   onChange={(e) => setCustomPersonPhone(e.target.value)}
                   placeholder="No. HP (opsional)"
-                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs"
+                  className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-sm"
                 />
                 <button
                   type="button"
                   onClick={addCustomPersonnel}
-                  className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+                  className="h-10 rounded-xl bg-zinc-900 px-3 text-sm font-semibold text-white hover:bg-zinc-800"
                 >
                   + Tambah Personil
                 </button>
@@ -1171,16 +1269,19 @@ export const EventsPage: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-zinc-700 mb-1">Status Event</label>
-              <select
+              <SearchableSelect
+                ariaLabel="Status event"
                 value={form.status}
-                onChange={(e) => setForm({ ...form, status: e.target.value as any })}
-                className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm"
-              >
-                <option value="scheduled">Terjadwal</option>
-                <option value="ongoing">Berlangsung</option>
-                <option value="completed">Selesai</option>
-                <option value="cancelled">Dibatalkan</option>
-              </select>
+                options={[
+                  { value: 'scheduled', label: 'Terjadwal' },
+                  { value: 'ongoing', label: 'Berlangsung' },
+                  { value: 'completed', label: 'Selesai' },
+                  { value: 'cancelled', label: 'Dibatalkan' },
+                ]}
+                onChange={(value) =>
+                  setForm({ ...form, status: value as RoadshowEvent['status'] })
+                }
+              />
             </div>
             <div>
               <label className="block text-xs font-semibold text-zinc-700 mb-1">Catatan</label>
@@ -1241,7 +1342,7 @@ export const EventsPage: React.FC = () => {
                 <p className="text-zinc-500">Jam Acara & Countdown</p>
                 <div className="flex flex-wrap items-center gap-2 mt-0.5">
                   <p className="font-semibold text-zinc-900">
-                    {detailEvent.start_time || '-'} s/d {detailEvent.end_time || '-'}
+                    {formatTime(detailEvent.start_time)} s/d {formatTime(detailEvent.end_time)}
                   </p>
                   <EventCountdown
                     eventDate={detailEvent.event_date}

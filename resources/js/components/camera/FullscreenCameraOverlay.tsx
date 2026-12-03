@@ -13,6 +13,7 @@ import {
   VideoOff,
   X,
 } from 'lucide-react';
+import { formatTime } from '@/lib/format';
 
 type FacingMode = 'environment' | 'user';
 
@@ -46,7 +47,7 @@ export const FullscreenCameraOverlay: React.FC<FullscreenCameraOverlayProps> = (
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
-  const [facingMode, setFacingMode] = useState<FacingMode>('environment');
+  const [facingMode, setFacingMode] = useState<FacingMode>('user');
   const [cameraLoading, setCameraLoading] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -234,11 +235,7 @@ export const FullscreenCameraOverlay: React.FC<FullscreenCameraOverlayProps> = (
     month: 'short',
     year: 'numeric',
   });
-  const displayTime = (capturedAt || now).toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const displayTime = formatTime(capturedAt || now);
 
   return createPortal(
     <div className="fixed inset-0 z-[70] flex flex-col bg-zinc-950 text-white select-none overflow-hidden">

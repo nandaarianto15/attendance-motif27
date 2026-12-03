@@ -42,4 +42,13 @@ return [
         'api_token' => env('WHATSAPP_API_TOKEN'),
     ],
 
+    'geocoding' => [
+        'nominatim_url' => env('GEOCODING_NOMINATIM_URL', 'https://nominatim.openstreetmap.org'),
+        'photon_url' => env('GEOCODING_PHOTON_URL', 'https://photon.komoot.io'),
+        'user_agent' => env('GEOCODING_USER_AGENT', 'RoadshowMotif27/1.0'),
+        'connect_timeout' => (int) env('GEOCODING_CONNECT_TIMEOUT', 2),
+        'timeout' => (int) env('GEOCODING_TIMEOUT', 5),
+        'failure_cooldown_seconds' => (int) env('GEOCODING_FAILURE_COOLDOWN', 60),
+    ],
+
 ];
