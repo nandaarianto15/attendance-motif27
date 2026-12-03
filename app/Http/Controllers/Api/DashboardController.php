@@ -40,36 +40,28 @@ class DashboardController extends Controller
         $reportCount = ActivityReport::whereIn('roadshow_event_id', $eventIds)->count();
 
         $upcomingEvents = (clone $eventsQuery)
-            ->with(['team', 'personnel', 'attendances'])
+            ->with(['team', 'dealerRecord', 'personnel', 'attendances'])
             ->whereIn('status', ['scheduled', 'ongoing'])
             ->whereDate('event_date', '>=', $today)
             ->orderBy('event_date')
             ->limit(6)
             ->get();
 
-        // Monthly performance summary (last 6 months)
-        $performance = [];
-        for ($i = 5; $i >= 0; $i--) {
-            $month = $today->copy()->subMonths($i);
-            $monthReports = ActivityReport::whereIn('roadshow_event_id', $eventIds)
-                ->whereYear('report_date', $month->year)
-                ->whereMonth('report_date', $month->month)
-                ->get();
-
-            $monthEvents = (clone $eventsQuery)
-                ->whereYear('event_date', $month->year)
-                ->whereMonth('event_date', $month->month)
-                ->count();
-
-            $performance[] = [
-                'month' => $month->format('M Y'),
-                'events' => $monthEvents,
-                'visitors' => $monthReports->sum(fn ($r) => is_numeric($r->visitors_count) ? (int) $r->visitors_count : 0),
-                'hot_prospect' => $monthReports->sum(fn ($r) => is_numeric($r->hot_prospect) ? (int) $r->hot_prospect : 0),
-                'deals' => $monthReports->sum(fn ($r) => is_numeric($r->deal_on_spot) ? (int) $r->deal_on_spot : 0),
-                'motorkux' => $monthReports->sum(fn ($r) => is_numeric($r->motorkux_downloads) ? (int) $r->motorkux_downloads : 0),
-            ];
+        // Performance summary based on period filter (daily, weekly, monthly, custom)
+        $period = $request->string('period')->toString() ?: 'monthly';
+        if (!in_array($period, ['daily', 'weekly', 'monthly', 'custom'], true)) {
+            $period = 'monthly';
         }
+        $dateFromParam = $request->string('date_from')->toString() ?: null;
+        $dateToParam = $request->string('date_to')->toString() ?: null;
+
+        [$performance, $performanceMeta] = $this->buildPerformanceSeries(
+            $eventIds,
+            $today,
+            $period,
+            $dateFromParam,
+            $dateToParam
+        );
 
         // Recent activities (attendances + reports)
         $recentAttendances = Attendance::with(['event', 'submitter'])
@@ -108,11 +100,11 @@ class DashboardController extends Controller
 
         // Calendar events for current & next month
         $calendarEvents = (clone $eventsQuery)
-            ->with('team')
+            ->with(['team', 'dealerRecord'])
             ->whereDate('event_date', '>=', $today->copy()->startOfMonth()->subMonth())
             ->whereDate('event_date', '<=', $today->copy()->endOfMonth()->addMonths(2))
             ->orderBy('event_date')
-            ->get(['id', 'event_code', 'name', 'event_date', 'start_time', 'area', 'location_name', 'status', 'team_id', 'custom_team_name']);
+            ->get(['id', 'event_code', 'name', 'event_date', 'start_time', 'end_time', 'area', 'location_name', 'dealer', 'dealer_id', 'status', 'team_id']);
 
         return response()->json([
             'stats' => [
@@ -127,9 +119,133 @@ class DashboardController extends Controller
             ],
             'upcoming_events' => $upcomingEvents,
             'performance' => $performance,
+            'performance_meta' => $performanceMeta,
             'recent_activities' => $recentActivities,
             'calendar_events' => $calendarEvents,
         ]);
+    }
+
+    /**
+     * Aggregate all 8 Motif27 performance metrics from ActivityReport by date/period.
+     */
+    private function buildPerformanceSeries(
+        $eventIds,
+        Carbon $today,
+        string $period,
+        ?string $dateFromParam,
+        ?string $dateToParam
+    ): array {
+        $granularity = $period;
+
+        if ($period === 'daily') {
+            $startDate = $today->copy()->subDays(13)->startOfDay();
+            $endDate = $today->copy()->endOfDay();
+        } elseif ($period === 'weekly') {
+            $startDate = $today->copy()->subWeeks(7)->startOfWeek();
+            $endDate = $today->copy()->endOfWeek();
+        } elseif ($period === 'custom') {
+            try {
+                $startDate = $dateFromParam ? Carbon::parse($dateFromParam)->startOfDay() : $today->copy()->subDays(29)->startOfDay();
+                $endDate = $dateToParam ? Carbon::parse($dateToParam)->endOfDay() : $today->copy()->endOfDay();
+            } catch (\Throwable) {
+                $startDate = $today->copy()->subDays(29)->startOfDay();
+                $endDate = $today->copy()->endOfDay();
+            }
+            if ($startDate->gt($endDate)) {
+                [$startDate, $endDate] = [$endDate->copy()->startOfDay(), $startDate->copy()->endOfDay()];
+            }
+            $spanDays = $startDate->diffInDays($endDate) + 1;
+            $granularity = $spanDays <= 31 ? 'daily' : ($spanDays <= 120 ? 'weekly' : 'monthly');
+        } else {
+            $granularity = 'monthly';
+            $startDate = $today->copy()->subMonths(5)->startOfMonth();
+            $endDate = $today->copy()->endOfMonth();
+        }
+
+        $reports = ActivityReport::whereIn('roadshow_event_id', $eventIds)
+            ->whereDate('report_date', '>=', $startDate->toDateString())
+            ->whereDate('report_date', '<=', $endDate->toDateString())
+            ->get();
+
+        $buckets = [];
+        $cursor = $startDate->copy();
+
+        if ($granularity === 'daily') {
+            while ($cursor->lte($endDate)) {
+                $key = $cursor->toDateString();
+                $buckets[$key] = [
+                    'key' => $key,
+                    'label' => $cursor->format('d M'),
+                    'full_label' => $cursor->translatedFormat('d M Y'),
+                ];
+                $cursor->addDay();
+            }
+        } elseif ($granularity === 'weekly') {
+            $cursor = $startDate->copy()->startOfWeek();
+            while ($cursor->lte($endDate)) {
+                $weekEnd = $cursor->copy()->endOfWeek();
+                $key = $cursor->toDateString();
+                $buckets[$key] = [
+                    'key' => $key,
+                    'label' => $cursor->format('d/m'),
+                    'full_label' => $cursor->format('d M') . ' - ' . $weekEnd->format('d M Y'),
+                ];
+                $cursor->addWeek();
+            }
+        } else {
+            $cursor = $startDate->copy()->startOfMonth();
+            while ($cursor->lte($endDate)) {
+                $key = $cursor->format('Y-m');
+                $buckets[$key] = [
+                    'key' => $key,
+                    'label' => $cursor->format('M Y'),
+                    'full_label' => $cursor->translatedFormat('F Y'),
+                ];
+                $cursor->addMonth();
+            }
+        }
+
+        $grouped = [];
+        foreach ($reports as $report) {
+            $rDate = Carbon::parse($report->report_date);
+            $bKey = match ($granularity) {
+                'daily' => $rDate->toDateString(),
+                'weekly' => $rDate->copy()->startOfWeek()->toDateString(),
+                default => $rDate->format('Y-m'),
+            };
+            $grouped[$bKey][] = $report;
+        }
+
+        $toInt = fn ($val): int => is_numeric($val) ? (int) $val : 0;
+
+        $series = [];
+        foreach ($buckets as $key => $meta) {
+            $items = collect($grouped[$key] ?? []);
+            $series[] = [
+                'period' => $meta['label'],
+                'full_period' => $meta['full_label'],
+                'month' => $meta['label'],
+                'visitors' => $items->sum(fn ($r) => $toInt($r->visitors_count)),
+                'motorkux' => $items->sum(fn ($r) => $toInt($r->motorkux_downloads)),
+                'service' => $items->sum(fn ($r) => $toInt($r->service_count)),
+                'hot_prospect' => $items->sum(fn ($r) => $toInt($r->hot_prospect)),
+                'deals' => $items->sum(fn ($r) => $toInt($r->deal_on_spot)),
+                'sales' => $items->sum(fn ($r) => $toInt($r->sales_count)),
+                'qr_scans' => $items->sum(fn ($r) => $toInt($r->qr_scan_count)),
+                'test_rides' => $items->sum(fn ($r) => $toInt($r->test_ride_count)),
+            ];
+        }
+
+        return [
+            $series,
+            [
+                'period' => $period,
+                'granularity' => $granularity,
+                'date_from' => $startDate->toDateString(),
+                'date_to' => $endDate->toDateString(),
+                'has_data' => $reports->isNotEmpty(),
+            ],
+        ];
     }
 
     private function scopeEventsForUser($query, $user): void

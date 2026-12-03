@@ -1,16 +1,24 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { Crosshair, MapPin } from 'lucide-react';
+import { Crosshair, Loader2, MapPin } from 'lucide-react';
+
+export interface ReverseGeocodeAddress {
+  province?: string;
+  regency?: string;
+  district?: string;
+  village?: string;
+  address?: string;
+}
 
 interface LeafletMapPickerProps {
   latitude: number | null;
   longitude: number | null;
   onChange?: (lat: number, lng: number) => void;
+  onAddressResolved?: (addr: ReverseGeocodeAddress) => void;
   readOnly?: boolean;
   height?: string;
 }
 
-// Custom SVG pin icon so Leaflet doesn't depend on external marker image URLs
 const hondaPinIcon = L.divIcon({
   className: 'custom-honda-pin',
   html: `<div style="width:28px;height:28px;border-radius:9999px 9999px 9999px 0;background:#dc2626;border:3px solid #ffffff;box-shadow:0 4px 10px rgba(0,0,0,0.3);transform:rotate(-45deg);display:flex;align-items:center;justify-content:center;"><div style="width:8px;height:8px;border-radius:9999px;background:#ffffff;transform:rotate(45deg);"></div></div>`,
@@ -22,15 +30,49 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
   latitude,
   longitude,
   onChange,
+  onAddressResolved,
   readOnly = false,
   height = '260px',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
+  const [geocoding, setGeocoding] = useState(false);
 
-  const defaultLat = latitude ?? -6.914744; // Bandung default
+  const defaultLat = latitude ?? -6.914744;
   const defaultLng = longitude ?? 107.60981;
+
+  const reverseGeocode = async (lat: number, lng: number) => {
+    if (!onAddressResolved) return;
+    setGeocoding(true);
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&addressdetails=1&accept-language=id`
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      const addr = data.address || {};
+
+      onAddressResolved({
+        province: addr.state || addr.region || '',
+        regency: addr.city || addr.county || addr.municipality || addr.town || '',
+        district: addr.city_district || addr.district || addr.subdistrict || addr.suburb || '',
+        village: addr.village || addr.neighbourhood || addr.quarter || addr.hamlet || '',
+        address: data.display_name || '',
+      });
+    } catch {
+      // Allow manual correction if Nominatim is unreachable
+    } finally {
+      setGeocoding(false);
+    }
+  };
+
+  const handleCoordinatePick = (lat: number, lng: number) => {
+    const roundedLat = Number(lat.toFixed(7));
+    const roundedLng = Number(lng.toFixed(7));
+    onChange?.(roundedLat, roundedLng);
+    reverseGeocode(roundedLat, roundedLng);
+  };
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -51,7 +93,7 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
       if (!readOnly && onChange) {
         marker.on('dragend', () => {
           const pos = marker.getLatLng();
-          onChange(Number(pos.lat.toFixed(7)), Number(pos.lng.toFixed(7)));
+          handleCoordinatePick(pos.lat, pos.lng);
         });
       }
       markerRef.current = marker;
@@ -60,28 +102,24 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
     if (!readOnly && onChange) {
       map.on('click', (e: L.LeafletMouseEvent) => {
         const { lat, lng } = e.latlng;
-        const roundedLat = Number(lat.toFixed(7));
-        const roundedLng = Number(lng.toFixed(7));
-
         if (markerRef.current) {
-          markerRef.current.setLatLng([roundedLat, roundedLng]);
+          markerRef.current.setLatLng([lat, lng]);
         } else {
-          const marker = L.marker([roundedLat, roundedLng], {
+          const marker = L.marker([lat, lng], {
             icon: hondaPinIcon,
             draggable: true,
           }).addTo(map);
           marker.on('dragend', () => {
             const pos = marker.getLatLng();
-            onChange(Number(pos.lat.toFixed(7)), Number(pos.lng.toFixed(7)));
+            handleCoordinatePick(pos.lat, pos.lng);
           });
           markerRef.current = marker;
         }
-        onChange(roundedLat, roundedLng);
+        handleCoordinatePick(lat, lng);
       });
     }
 
     mapRef.current = map;
-
     setTimeout(() => map.invalidateSize(), 200);
 
     return () => {
@@ -105,7 +143,7 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
       if (!readOnly && onChange) {
         marker.on('dragend', () => {
           const pos = marker.getLatLng();
-          onChange(Number(pos.lat.toFixed(7)), Number(pos.lng.toFixed(7)));
+          handleCoordinatePick(pos.lat, pos.lng);
         });
       }
       markerRef.current = marker;
@@ -116,9 +154,7 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
   const locateMe = () => {
     if (!navigator.geolocation || !onChange) return;
     navigator.geolocation.getCurrentPosition((pos) => {
-      const lat = Number(pos.coords.latitude.toFixed(7));
-      const lng = Number(pos.coords.longitude.toFixed(7));
-      onChange(lat, lng);
+      handleCoordinatePick(pos.coords.latitude, pos.coords.longitude);
     });
   };
 
@@ -129,7 +165,12 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
           <MapPin className="h-3.5 w-3.5 text-red-600" />
           {latitude !== null && longitude !== null
             ? `Koordinat: ${latitude.toFixed(6)}, ${longitude.toFixed(6)}`
-            : 'Klik pada peta untuk menandai lokasi event'}
+            : 'Klik pada map untuk memilih lokasi event'}
+          {geocoding && (
+            <span className="inline-flex items-center gap-1 text-orange-600 ml-2">
+              <Loader2 className="h-3 w-3 animate-spin" /> Mengambil alamat...
+            </span>
+          )}
         </span>
         {!readOnly && onChange && (
           <button

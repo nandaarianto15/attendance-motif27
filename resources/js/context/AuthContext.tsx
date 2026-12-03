@@ -7,6 +7,7 @@ interface AuthContextValue {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  refreshUser: (updated: User) => void;
   hasPermission: (permission: string) => boolean;
   hasRole: (...roles: string[]) => boolean;
 }
@@ -94,8 +95,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [user]
   );
 
+  const refreshUser = useCallback((updated: User) => {
+    setUser(updated);
+    localStorage.setItem('roadshow_user', JSON.stringify(updated));
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, hasPermission, hasRole }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, refreshUser, hasPermission, hasRole }}>
       {children}
     </AuthContext.Provider>
   );

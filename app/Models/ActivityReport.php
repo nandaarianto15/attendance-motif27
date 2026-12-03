@@ -16,6 +16,7 @@ class ActivityReport extends Model
         'report_date',
         'location_name',
         'area',
+        'dealer_id',
         'dealer',
         'district',
         'regency',
@@ -50,6 +51,11 @@ class ActivityReport extends Model
     public function event(): BelongsTo
     {
         return $this->belongsTo(RoadshowEvent::class, 'roadshow_event_id');
+    }
+
+    public function dealerRecord(): BelongsTo
+    {
+        return $this->belongsTo(Dealer::class, 'dealer_id');
     }
 
     public function attendance(): BelongsTo

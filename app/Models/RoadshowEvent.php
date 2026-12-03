@@ -16,11 +16,14 @@ class RoadshowEvent extends Model
         'start_time',
         'end_time',
         'team_id',
+        'dealer_id',
         'custom_team_name',
         'dealer',
         'area',
+        'province',
         'location_name',
         'district',
+        'village',
         'regency',
         'address',
         'latitude',
@@ -56,6 +59,16 @@ class RoadshowEvent extends Model
         return $this->belongsTo(Team::class);
     }
 
+    public function dealerRecord(): BelongsTo
+    {
+        return $this->belongsTo(Dealer::class, 'dealer_id');
+    }
+
+    public function assignmentLogs(): HasMany
+    {
+        return $this->hasMany(EventAssignmentLog::class);
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
@@ -84,14 +97,14 @@ class RoadshowEvent extends Model
     public function getMissingFieldsAttribute(): array
     {
         $missing = [];
-        if (!$this->team_id && !$this->custom_team_name) {
+        if (!$this->team_id) {
             $missing[] = 'Team';
         }
-        if (!$this->dealer) {
+        if (!$this->dealer_id && !$this->dealer) {
             $missing[] = 'Dealer';
         }
-        if (!$this->district || !$this->regency) {
-            $missing[] = 'Kecamatan/Kabupaten';
+        if (!$this->province || !$this->regency || !$this->district || !$this->village) {
+            $missing[] = 'Alamat Administratif';
         }
         if ($this->latitude === null || $this->longitude === null) {
             $missing[] = 'Koordinat GPS';

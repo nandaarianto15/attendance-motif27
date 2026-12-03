@@ -117,6 +117,7 @@ class ExportService
         $headers = [
             'Kode Event', 'Tanggal', 'Nama Event', 'Team', 'Area', 'Dealer',
             'Lokasi', 'Kecamatan', 'Kabupaten', 'Status Event', 'Absensi',
+            'Hadir/Ditugaskan', 'Check-In', 'Check-Out',
             'Status Report', 'Pengunjung', 'MotorkuX', 'Service', 'Hot Prospect', 'Deal On Spot', 'Test Ride'
         ];
 
@@ -127,33 +128,38 @@ class ExportService
             $col++;
         }
 
-        $sheet->getStyle('A1:R1')->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
-        $sheet->getStyle('A1:R1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFDC2626');
-        $sheet->getStyle('A1:R1')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle('A1:U1')->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
+        $sheet->getStyle('A1:U1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFDC2626');
+        $sheet->getStyle('A1:U1')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
 
         $row = 2;
         foreach ($events as $event) {
             $att = $event->attendances->first();
             $rep = $event->activityReport;
+            $assignedCount = $event->personnel->count() ?: ($event->team?->members->count() ?? 0);
+            $presentCount = $att ? $att->members->count() : 0;
 
             $sheet->setCellValue("A{$row}", $event->event_code);
             $sheet->setCellValue("B{$row}", $event->event_date?->format('Y-m-d'));
             $sheet->setCellValue("C{$row}", $event->name);
             $sheet->setCellValue("D{$row}", $event->team_display_name);
             $sheet->setCellValue("E{$row}", $event->area);
-            $sheet->setCellValue("F{$row}", $event->dealer ?? '-');
+            $sheet->setCellValue("F{$row}", $event->dealerRecord?->name ?? $event->dealer ?? '-');
             $sheet->setCellValue("G{$row}", $event->location_name);
             $sheet->setCellValue("H{$row}", $event->district ?? '-');
             $sheet->setCellValue("I{$row}", $event->regency ?? '-');
             $sheet->setCellValue("J{$row}", strtoupper($event->status));
             $sheet->setCellValue("K{$row}", $att ? strtoupper($att->status) : 'BELUM ABSEN');
-            $sheet->setCellValue("L{$row}", $rep ? strtoupper($rep->status) : 'BELUM LAPOR');
-            $sheet->setCellValue("M{$row}", $rep?->visitors_count ?? '-');
-            $sheet->setCellValue("N{$row}", $rep?->motorkux_downloads ?? '-');
-            $sheet->setCellValue("O{$row}", $rep?->service_count ?? '-');
-            $sheet->setCellValue("P{$row}", $rep?->hot_prospect ?? '-');
-            $sheet->setCellValue("Q{$row}", $rep?->deal_on_spot ?? '-');
-            $sheet->setCellValue("R{$row}", $rep?->test_ride_count ?? '-');
+            $sheet->setCellValue("L{$row}", "{$presentCount}/{$assignedCount}");
+            $sheet->setCellValue("M{$row}", $att?->check_in_at?->format('H:i') ?? '-');
+            $sheet->setCellValue("N{$row}", $att?->check_out_at?->format('H:i') ?? '-');
+            $sheet->setCellValue("O{$row}", $rep ? strtoupper($rep->status) : 'BELUM LAPOR');
+            $sheet->setCellValue("P{$row}", $rep?->visitors_count ?? '-');
+            $sheet->setCellValue("Q{$row}", $rep?->motorkux_downloads ?? '-');
+            $sheet->setCellValue("R{$row}", $rep?->service_count ?? '-');
+            $sheet->setCellValue("S{$row}", $rep?->hot_prospect ?? '-');
+            $sheet->setCellValue("T{$row}", $rep?->deal_on_spot ?? '-');
+            $sheet->setCellValue("U{$row}", $rep?->test_ride_count ?? '-');
             $row++;
         }
 

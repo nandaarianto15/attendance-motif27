@@ -13,15 +13,22 @@ class AuthController extends Controller
     public function login(Request $request): JsonResponse
     {
         $credentials = $request->validate([
-            'email' => ['required', 'email'],
+            'email' => ['required', 'string'], // Accepts email or phone number
             'password' => ['required', 'string'],
         ]);
 
-        $user = User::with('role')->where('email', $credentials['email'])->first();
+        $identifier = trim($credentials['email']);
+
+        $user = User::with('role')
+            ->where(function ($q) use ($identifier) {
+                $q->where('email', $identifier)
+                    ->orWhere('phone', $identifier);
+            })
+            ->first();
 
         if (!$user || !Hash::check($credentials['password'], $user->password)) {
             return response()->json([
-                'message' => 'Email atau password tidak valid.',
+                'message' => 'Email / Nomor HP atau password tidak valid.',
             ], 401);
         }
 
@@ -48,6 +55,32 @@ class AuthController extends Controller
         ]);
     }
 
+    public function changePassword(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'current_password' => [$user->must_change_password ? 'nullable' : 'required', 'string'],
+            'password' => ['required', 'string', 'min:6', 'confirmed'],
+        ]);
+
+        if (!$user->must_change_password && !Hash::check($validated['current_password'], $user->password)) {
+            return response()->json([
+                'message' => 'Password saat ini tidak sesuai.',
+            ], 422);
+        }
+
+        $user->update([
+            'password' => $validated['password'],
+            'must_change_password' => false,
+        ]);
+
+        return response()->json([
+            'message' => 'Password berhasil diperbarui.',
+            'user' => $this->formatUser($user->fresh('role')),
+        ]);
+    }
+
     public function logout(Request $request): JsonResponse
     {
         $request->user()->currentAccessToken()?->delete();
@@ -64,6 +97,7 @@ class AuthController extends Controller
             'phone' => $user->phone,
             'position' => $user->position,
             'is_active' => $user->is_active,
+            'must_change_password' => (bool) $user->must_change_password,
             'role' => $user->role ? [
                 'id' => $user->role->id,
                 'name' => $user->role->name,

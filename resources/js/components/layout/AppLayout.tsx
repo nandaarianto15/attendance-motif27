@@ -3,10 +3,12 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import {
   BarChart3,
   Bell,
+  Building2,
   CalendarDays,
   Camera,
   ChevronRight,
   ClipboardList,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -15,11 +17,13 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
 import api from '@/lib/api';
 
 const routeLabels: Record<string, string> = {
   '/': 'Dashboard',
   '/events': 'Jadwal Roadshow',
+  '/dealers': 'Manajemen Dealer',
   '/attendance': 'Absensi Lapangan',
   '/reports': 'Laporan Motif27',
   '/teams': 'Manajemen Team',
@@ -29,11 +33,17 @@ const routeLabels: Record<string, string> = {
 };
 
 export const AppLayout: React.FC = () => {
-  const { user, logout, hasPermission } = useAuth();
+  const { user, logout, refreshUser, hasPermission } = useAuth();
+  const { showToast } = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const location = useLocation();
   const navigate = useNavigate();
+
+  // Force password change state
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [changingPass, setChangingPass] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -56,6 +66,7 @@ export const AppLayout: React.FC = () => {
   const navItems = [
     { to: '/', label: 'Dashboard', icon: LayoutDashboard, perm: 'dashboard.view' },
     { to: '/events', label: 'Jadwal Roadshow', icon: CalendarDays, perm: 'events.view' },
+    { to: '/dealers', label: 'Manajemen Dealer', icon: Building2, perm: 'events.view' },
     { to: '/attendance', label: 'Absensi Lapangan', icon: Camera, perm: 'attendance.view' },
     { to: '/reports', label: 'Laporan Motif27', icon: ClipboardList, perm: 'reports.view' },
     { to: '/teams', label: 'Manajemen Team', icon: Users, perm: 'teams.view' },
@@ -71,8 +82,31 @@ export const AppLayout: React.FC = () => {
     navigate('/login');
   };
 
+  const handleForceChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword !== confirmPassword) {
+      showToast('error', 'Password Tidak Cocok', 'Konfirmasi password harus sama.');
+      return;
+    }
+    setChangingPass(true);
+    try {
+      const res = await api.post('/auth/change-password', {
+        password: newPassword,
+        password_confirmation: confirmPassword,
+      });
+      refreshUser(res.data.user);
+      setNewPassword('');
+      setConfirmPassword('');
+      showToast('success', 'Password Diperbarui', 'Akun Anda kini aman digunakan.');
+    } catch (err: any) {
+      showToast('error', 'Gagal', err.response?.data?.message || 'Minimal 6 karakter.');
+    } finally {
+      setChangingPass(false);
+    }
+  };
+
   return (
-    <div className="min-h-screen flex bg-zinc-50 text-zinc-900">
+    <div className="h-screen w-full overflow-hidden flex bg-zinc-50 text-zinc-900">
       {/* Mobile overlay */}
       {sidebarOpen && (
         <div
@@ -81,13 +115,13 @@ export const AppLayout: React.FC = () => {
         />
       )}
 
-      {/* Sidebar */}
+      {/* Fixed 100vh Sidebar with internal scrolling */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-64 bg-zinc-900 text-zinc-100 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 h-screen w-64 shrink-0 bg-zinc-900 text-zinc-100 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex items-center justify-between px-5 h-16 border-b border-zinc-800">
+        <div className="flex items-center justify-between px-5 h-16 shrink-0 border-b border-zinc-800">
           <Link to="/" className="flex items-center gap-2.5">
             <div className="h-9 w-9 rounded-xl bg-red-600 flex items-center justify-center font-bold text-white shadow-sm">
               H
@@ -136,7 +170,7 @@ export const AppLayout: React.FC = () => {
           })}
         </nav>
 
-        <div className="p-4 border-t border-zinc-800">
+        <div className="p-4 shrink-0 border-t border-zinc-800">
           <div className="rounded-xl bg-zinc-800/70 p-3">
             <p className="text-xs font-semibold text-white truncate">{user?.name}</p>
             <p className="text-[11px] text-orange-400 font-medium mt-0.5">
@@ -153,10 +187,9 @@ export const AppLayout: React.FC = () => {
         </div>
       </aside>
 
-      {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Topbar */}
-        <header className="sticky top-0 z-30 h-16 bg-white/90 backdrop-blur border-b border-zinc-200 px-4 sm:px-6 flex items-center justify-between">
+      {/* Independent Scrolling Main Content */}
+      <div className="flex-1 h-screen overflow-y-auto flex flex-col min-w-0">
+        <header className="sticky top-0 z-30 h-16 shrink-0 bg-white/90 backdrop-blur border-b border-zinc-200 px-4 sm:px-6 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button
               onClick={() => setSidebarOpen(true)}
@@ -202,6 +235,58 @@ export const AppLayout: React.FC = () => {
           <Outlet />
         </main>
       </div>
+
+      {/* Mandatory First-Login Password Change Modal */}
+      {user?.must_change_password && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-zinc-950/75 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-zinc-200">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="rounded-xl bg-orange-100 p-2.5 text-orange-600">
+                <KeyRound className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-zinc-900">Wajib Ganti Password</h3>
+                <p className="text-xs text-zinc-500">
+                  Demi keamanan, ubah password awal Anda sebelum melanjutkan.
+                </p>
+              </div>
+            </div>
+            <form onSubmit={handleForceChangePassword} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">Password Baru *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm focus:border-red-500 focus:outline-none"
+                  placeholder="Minimal 6 karakter"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">Konfirmasi Password *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm focus:border-red-500 focus:outline-none"
+                  placeholder="Ulangi password baru"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={changingPass}
+                className="w-full rounded-xl bg-red-600 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {changingPass ? 'Menyimpan...' : 'Simpan Password Baru'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

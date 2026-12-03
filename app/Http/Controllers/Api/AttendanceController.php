@@ -5,9 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Attendance;
 use App\Models\RoadshowEvent;
+use App\Models\TeamMember;
 use App\Models\User;
 use App\Services\GeoService;
-use App\Services\ImageWatermarkService;
 use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -19,7 +19,13 @@ class AttendanceController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
-        $query = Attendance::with(['event:id,event_code,name,event_date,area,location_name,latitude,longitude,status', 'team:id,name,code', 'submitter:id,name', 'members']);
+        $query = Attendance::with([
+            'event:id,event_code,name,event_date,start_time,end_time,area,location_name,dealer,dealer_id,latitude,longitude,status',
+            'event.dealerRecord:id,name',
+            'team:id,name,code',
+            'submitter:id,name',
+            'members',
+        ]);
 
         if (!in_array($user->role?->name, ['super_admin', 'admin'], true)) {
             $query->where(function ($q) use ($user) {
@@ -57,50 +63,69 @@ class AttendanceController extends Controller
 
     public function show(Attendance $attendance): JsonResponse
     {
-        $attendance->load(['event', 'team', 'submitter:id,name,email', 'members']);
+        $attendance->load(['event.dealerRecord', 'team', 'submitter:id,name,email', 'members']);
 
         return response()->json(['data' => $attendance]);
     }
 
     public function checkIn(
         Request $request,
-        ImageWatermarkService $watermarkService,
         NotificationService $notificationService
     ): JsonResponse {
+        $user = $request->user();
+
         $validated = $request->validate([
             'roadshow_event_id' => ['required', 'exists:roadshow_events,id'],
             'team_id' => ['nullable', 'exists:teams,id'],
             'area' => ['required', 'string', 'max:120'],
             'location_name' => ['required', 'string', 'max:255'],
             'district' => ['nullable', 'string', 'max:120'],
-            'personnel_name' => ['required', 'string', 'max:150'],
             'latitude' => ['required', 'numeric', 'between:-90,90'],
             'longitude' => ['required', 'numeric', 'between:-180,180'],
             'photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
-            'members' => ['required'], // JSON string or array
+            'members' => ['nullable'],
             'client_reported_at' => ['nullable', 'date'],
             'notes' => ['nullable', 'string'],
         ]);
 
-        $members = is_string($validated['members'])
-            ? json_decode($validated['members'], true)
-            : $validated['members'];
+        // Authoritative personnel name from authenticated user (cannot be spoofed from frontend)
+        $authoritativeName = $user->name;
+        $canTagMultiple = in_array($user->role?->name, ['super_admin', 'admin', 'pic'], true);
 
-        if (!is_array($members) || count($members) === 0) {
-            return response()->json([
-                'message' => 'Pilih minimal satu anggota team yang hadir.',
-            ], 422);
+        $rawMembers = is_string($validated['members'] ?? null)
+            ? json_decode($validated['members'], true)
+            : ($validated['members'] ?? []);
+
+        if ($canTagMultiple) {
+            if (!is_array($rawMembers) || count($rawMembers) === 0) {
+                return response()->json([
+                    'message' => 'PIC wajib memilih minimal satu anggota team yang hadir.',
+                ], 422);
+            }
+            $members = $rawMembers;
+        } else {
+            // Non-PIC member only records themselves
+            $tm = TeamMember::where('user_id', $user->id)->first();
+            $members = [[
+                'team_member_id' => $tm?->id,
+                'name' => $authoritativeName,
+                'role' => $tm?->role_in_team ?? $user->position ?? 'Member',
+            ]];
         }
 
-        $event = RoadshowEvent::with('team')->findOrFail($validated['roadshow_event_id']);
+        $event = RoadshowEvent::with(['team', 'dealerRecord'])->findOrFail($validated['roadshow_event_id']);
         $teamId = $validated['team_id'] ?? $event->team_id;
+
+        if ($event->status === 'cancelled') {
+            return response()->json(['message' => 'Event telah dibatalkan.'], 422);
+        }
 
         // Server-side authoritative timestamp & drift check
         $serverNow = Carbon::now();
         $clientReported = !empty($validated['client_reported_at']) ? Carbon::parse($validated['client_reported_at']) : null;
         $driftSeconds = $clientReported ? abs($serverNow->diffInSeconds($clientReported, false)) : 0;
 
-        if ($driftSeconds > 900) { // > 15 minutes
+        if ($driftSeconds > 900) {
             return response()->json([
                 'message' => 'Terdeteksi perbedaan waktu perangkat yang tidak wajar (>15 menit). Pastikan jam perangkat Anda akurat.',
             ], 422);
@@ -111,11 +136,11 @@ class AttendanceController extends Controller
             $validated,
             $event,
             $teamId,
+            $authoritativeName,
             $members,
             $serverNow,
             $clientReported,
-            $driftSeconds,
-            $watermarkService
+            $driftSeconds
         ) {
             $existing = Attendance::where('roadshow_event_id', $event->id)
                 ->where('team_id', $teamId)
@@ -133,18 +158,8 @@ class AttendanceController extends Controller
                 (float) $validated['longitude']
             );
 
-            $photoPath = $watermarkService->storeWithTimestampOverlay(
-                $request->file('photo'),
-                'attendance/check-in',
-                [
-                    'type' => 'CHECK-IN',
-                    'timestamp' => $serverNow->format('d M Y H:i:s'),
-                    'event_name' => $event->name,
-                    'personnel_name' => $validated['personnel_name'],
-                    'location' => $validated['location_name'] . ' (' . $validated['area'] . ')',
-                    'gps' => number_format((float) $validated['latitude'], 6) . ', ' . number_format((float) $validated['longitude'], 6),
-                ]
-            );
+            // Store original camera image cleanly without altering the original file
+            $photoPath = $request->file('photo')->store('attendance/check-in', 'public');
 
             $attendance = Attendance::create([
                 'roadshow_event_id' => $event->id,
@@ -154,7 +169,7 @@ class AttendanceController extends Controller
                 'area' => $validated['area'],
                 'location_name' => $validated['location_name'],
                 'district' => $validated['district'] ?? $event->district,
-                'personnel_name' => $validated['personnel_name'],
+                'personnel_name' => $authoritativeName,
                 'check_in_at' => $serverNow,
                 'check_in_lat' => $validated['latitude'],
                 'check_in_lng' => $validated['longitude'],
@@ -180,16 +195,15 @@ class AttendanceController extends Controller
                 $event->update(['status' => 'ongoing']);
             }
 
-            return $attendance->load(['event', 'team', 'members']);
+            return $attendance->load(['event.dealerRecord', 'team', 'members']);
         });
 
-        // Notify admins
         $admins = User::whereHas('role', fn ($q) => $q->whereIn('name', ['super_admin', 'admin']))->get();
         $notificationService->notifyUsers(
             $admins,
             'attendance_submitted',
             "Check-In: {$event->name}",
-            "{$validated['personnel_name']} melakukan check-in untuk team {$event->team_display_name} di {$validated['location_name']}.",
+            "{$authoritativeName} melakukan check-in untuk team {$event->team_display_name} di {$validated['location_name']}.",
             $event
         );
 
@@ -201,8 +215,7 @@ class AttendanceController extends Controller
 
     public function checkOut(
         Request $request,
-        Attendance $attendance,
-        ImageWatermarkService $watermarkService
+        Attendance $attendance
     ): JsonResponse {
         if ($attendance->status === 'completed' || $attendance->check_out_at !== null) {
             return response()->json([
@@ -220,7 +233,7 @@ class AttendanceController extends Controller
         $serverNow = Carbon::now();
         $event = $attendance->event;
 
-        $attendance = DB::transaction(function () use ($request, $attendance, $event, $validated, $serverNow, $watermarkService) {
+        $attendance = DB::transaction(function () use ($request, $attendance, $event, $validated, $serverNow) {
             $distance = GeoService::distanceMeters(
                 $event?->latitude,
                 $event?->longitude,
@@ -228,18 +241,8 @@ class AttendanceController extends Controller
                 (float) $validated['longitude']
             );
 
-            $photoPath = $watermarkService->storeWithTimestampOverlay(
-                $request->file('photo'),
-                'attendance/check-out',
-                [
-                    'type' => 'CHECK-OUT',
-                    'timestamp' => $serverNow->format('d M Y H:i:s'),
-                    'event_name' => $event?->name ?? $attendance->location_name,
-                    'personnel_name' => $attendance->personnel_name,
-                    'location' => $attendance->location_name . ' (' . $attendance->area . ')',
-                    'gps' => number_format((float) $validated['latitude'], 6) . ', ' . number_format((float) $validated['longitude'], 6),
-                ]
-            );
+            // Store original camera image cleanly without modifying the file
+            $photoPath = $request->file('photo')->store('attendance/check-out', 'public');
 
             $attendance->update([
                 'check_out_at' => $serverNow,
@@ -257,7 +260,7 @@ class AttendanceController extends Controller
                 $event->update(['status' => 'completed']);
             }
 
-            return $attendance->load(['event', 'team', 'members']);
+            return $attendance->load(['event.dealerRecord', 'team', 'members']);
         });
 
         return response()->json([

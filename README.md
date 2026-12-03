@@ -1,4 +1,4 @@
-# Honda Roadshow Management System — Motif27
+# Honda Roadshow Management System: Motif27
 
 Aplikasi web terintegrasi (**Laravel 13 + React + TypeScript + Tailwind CSS + MySQL + Leaflet OpenStreetMap**) untuk mengelola jadwal roadshow Honda, lokasi peta interaktif, absensi GPS dengan foto timestamp overlay permanen, laporan kegiatan format Motif27, manajemen team, notifikasi otomatis, serta rekapitulasi monitoring (PDF & Excel).
 
@@ -27,10 +27,11 @@ Semua akun demo menggunakan password: **`password`**
 
 | Role | Email | Hak Akses |
 | :--- | :--- | :--- |
-| **Super Admin** | `superadmin@honda-roadshow.id` | Full access termasuk manajemen User & RBAC |
-| **Admin** | `admin@honda-roadshow.id` | Kelola event, team, anggota, absensi, report, & ekspor |
-| **PIC / Team Leader** | `pic@honda-roadshow.id` | Kelola event timnya, submit absensi & laporan Motif27 |
-| **Member** | `member@honda-roadshow.id` | Melihat jadwal, absensi, dan aktivitas team (read-only) |
+| **Super Admin** | `superadmin.motif27@gmail.com` | Full access termasuk manajemen User & RBAC |
+| **Admin** | `admin.motif27@gmail.com` | Kelola event, team, anggota, absensi, report, & ekspor |
+| **PIC / Team Leader (Alpha)** | `pic.alpha.motif27@gmail.com` | Kelola event Team Alpha & Delta, submit absensi & laporan Motif27 |
+| **PIC / Team Leader (Bravo)** | `pic.bravo.motif27@gmail.com` | Kelola event Team Bravo, submit absensi & laporan Motif27 |
+| **Member** | `member.motif27@gmail.com` | Melihat jadwal, absensi, dan aktivitas team (read-only) |
 
 ---
 

@@ -89,11 +89,25 @@ class DatabaseSeeder extends Seeder
             $permMap['notifications.view'],
         ]);
 
-        // 3. Users
+        // 3. Users (migrate legacy dummy domains safely if already seeded)
+        $legacyEmailMap = [
+            'superadmin@honda-roadshow.id' => 'superadmin.motif27@gmail.com',
+            'admin@honda-roadshow.id' => 'admin.motif27@gmail.com',
+            'pic@honda-roadshow.id' => 'pic.alpha.motif27@gmail.com',
+            'pic.bravo@honda-roadshow.id' => 'pic.bravo.motif27@gmail.com',
+            'member@honda-roadshow.id' => 'member.motif27@gmail.com',
+        ];
+        foreach ($legacyEmailMap as $oldEmail => $newEmail) {
+            $legacyUser = User::where('email', $oldEmail)->first();
+            if ($legacyUser && !User::where('email', $newEmail)->exists()) {
+                $legacyUser->update(['email' => $newEmail]);
+            }
+        }
+
         $password = Hash::make('password');
 
         $superAdmin = User::updateOrCreate(
-            ['email' => 'superadmin@honda-roadshow.id'],
+            ['email' => 'superadmin.motif27@gmail.com'],
             [
                 'role_id' => $superAdminRole->id,
                 'name' => 'Raka Pratama (Super Admin)',
@@ -105,7 +119,7 @@ class DatabaseSeeder extends Seeder
         );
 
         $admin = User::updateOrCreate(
-            ['email' => 'admin@honda-roadshow.id'],
+            ['email' => 'admin.motif27@gmail.com'],
             [
                 'role_id' => $adminRole->id,
                 'name' => 'Siti Rahmawati (Admin)',
@@ -117,7 +131,7 @@ class DatabaseSeeder extends Seeder
         );
 
         $picAlpha = User::updateOrCreate(
-            ['email' => 'pic@honda-roadshow.id'],
+            ['email' => 'pic.alpha.motif27@gmail.com'],
             [
                 'role_id' => $picRole->id,
                 'name' => 'Budi Santoso (PIC Alpha)',
@@ -129,7 +143,7 @@ class DatabaseSeeder extends Seeder
         );
 
         $picBravo = User::updateOrCreate(
-            ['email' => 'pic.bravo@honda-roadshow.id'],
+            ['email' => 'pic.bravo.motif27@gmail.com'],
             [
                 'role_id' => $picRole->id,
                 'name' => 'Dimas Wijaya (PIC Bravo)',
@@ -141,7 +155,7 @@ class DatabaseSeeder extends Seeder
         );
 
         $memberUser = User::updateOrCreate(
-            ['email' => 'member@honda-roadshow.id'],
+            ['email' => 'member.motif27@gmail.com'],
             [
                 'role_id' => $memberRole->id,
                 'name' => 'Andi Kurniawan (Member)',
@@ -434,5 +448,7 @@ class DatabaseSeeder extends Seeder
         if (AppNotification::count() === 0) {
             app(NotificationService::class)->processEventReminders();
         }
+
+        $this->call(DealerAndLocationBackfillSeeder::class);
     }
 }

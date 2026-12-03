@@ -22,7 +22,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   loading = false,
 }) => {
   return (
-    <Modal open={open} onClose={onClose} title={title} maxWidth="md">
+    <Modal open={open} onClose={onClose} title={title} maxWidth="md" disableClose={loading}>
       <div className="flex items-start gap-3">
         <div className="rounded-full bg-red-50 p-2.5 text-red-600 shrink-0">
           <AlertTriangle className="h-5 w-5" />

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\RoadshowEvent;
 use App\Services\ExportService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -13,6 +14,77 @@ class MonitoringController extends Controller
     public function index(Request $request): JsonResponse
     {
         $events = $this->filteredEvents($request)->get();
+        $personnelFilter = mb_strtolower(trim($request->string('personnel')->toString()));
+
+        $totalAssigned = 0;
+        $totalPresent = 0;
+        $totalLate = 0;
+
+        $attendanceRecap = $events->map(function ($event) use (&$totalAssigned, &$totalPresent, &$totalLate, $personnelFilter) {
+            $att = $event->attendances->first();
+            $assignedList = $event->personnel->isNotEmpty()
+                ? $event->personnel->map(fn ($p) => ['name' => $p->name, 'role' => $p->role])
+                : ($event->team?->members->map(fn ($m) => ['name' => $m->name, 'role' => $m->role_in_team]) ?? collect());
+
+            if ($personnelFilter !== '') {
+                $assignedList = $assignedList->filter(fn ($m) => str_contains(mb_strtolower($m['name']), $personnelFilter));
+            }
+
+            $presentNames = collect();
+            if ($att) {
+                foreach ($att->members as $am) {
+                    $presentNames->push(mb_strtolower(trim($am->name)));
+                }
+            }
+
+            $presentMembers = $assignedList->filter(fn ($m) => $presentNames->contains(mb_strtolower(trim($m['name']))))->values();
+            $absentMembers = $assignedList->reject(fn ($m) => $presentNames->contains(mb_strtolower(trim($m['name']))))->values();
+
+            $assignedCount = $assignedList->count();
+            $presentCount = $presentMembers->count();
+            $absentCount = $absentMembers->count();
+
+            $totalAssigned += $assignedCount;
+            $totalPresent += $presentCount;
+
+            $isLate = false;
+            $lateMinutes = 0;
+            if ($att && $att->check_in_at && $event->start_time) {
+                $scheduledStart = Carbon::parse($event->event_date->format('Y-m-d') . ' ' . $event->start_time);
+                $diff = $scheduledStart->diffInMinutes($att->check_in_at, false);
+                if ($diff > 15) {
+                    $isLate = true;
+                    $lateMinutes = (int) $diff;
+                    $totalLate++;
+                }
+            }
+
+            return [
+                'event_id' => $event->id,
+                'event_code' => $event->event_code,
+                'event_name' => $event->name,
+                'event_date' => $event->event_date?->format('Y-m-d'),
+                'start_time' => $event->start_time,
+                'team_name' => $event->team_display_name,
+                'dealer_name' => $event->dealerRecord?->name ?? $event->dealer ?? '-',
+                'area' => $event->area,
+                'location_name' => $event->location_name,
+                'assigned_count' => $assignedCount,
+                'present_count' => $presentCount,
+                'absent_count' => $absentCount,
+                'attendance_percentage' => $assignedCount > 0 ? round(($presentCount / $assignedCount) * 100) : 0,
+                'present_members' => $presentMembers,
+                'absent_members' => $absentMembers,
+                'attendance_status' => $att?->status ?? 'absent',
+                'personnel_name' => $att?->personnel_name,
+                'check_in_at' => $att?->check_in_at?->toIso8601String(),
+                'check_out_at' => $att?->check_out_at?->toIso8601String(),
+                'check_in_photo_url' => $att?->check_in_photo_url,
+                'check_out_photo_url' => $att?->check_out_photo_url,
+                'is_late' => $isLate,
+                'late_minutes' => $lateMinutes,
+            ];
+        })->values();
 
         $summary = [
             'total_events' => $events->count(),
@@ -25,6 +97,11 @@ class MonitoringController extends Controller
             'total_deals' => $events->sum(fn ($e) => is_numeric($e->activityReport?->deal_on_spot) ? (int) $e->activityReport->deal_on_spot : 0),
             'total_motorkux' => $events->sum(fn ($e) => is_numeric($e->activityReport?->motorkux_downloads) ? (int) $e->activityReport->motorkux_downloads : 0),
             'total_test_ride' => $events->sum(fn ($e) => is_numeric($e->activityReport?->test_ride_count) ? (int) $e->activityReport->test_ride_count : 0),
+            'total_assigned_personnel' => $totalAssigned,
+            'total_present_personnel' => $totalPresent,
+            'total_absent_personnel' => max(0, $totalAssigned - $totalPresent),
+            'attendance_rate' => $totalAssigned > 0 ? round(($totalPresent / $totalAssigned) * 100) : 0,
+            'total_late' => $totalLate,
         ];
 
         $byArea = $events->groupBy('area')->map(function ($group, $area) {
@@ -41,6 +118,7 @@ class MonitoringController extends Controller
             'summary' => $summary,
             'by_area' => $byArea,
             'events' => $events,
+            'attendance_recap' => $attendanceRecap,
         ]);
     }
 
@@ -58,7 +136,13 @@ class MonitoringController extends Controller
 
     private function filteredEvents(Request $request)
     {
-        $query = RoadshowEvent::with(['team', 'attendances', 'activityReport']);
+        $query = RoadshowEvent::with([
+            'team.members',
+            'dealerRecord',
+            'personnel',
+            'attendances.members',
+            'activityReport',
+        ]);
 
         if ($dateFrom = $request->string('date_from')->toString()) {
             $query->whereDate('event_date', '>=', $dateFrom);
@@ -72,11 +156,23 @@ class MonitoringController extends Controller
         if ($area = $request->string('area')->toString()) {
             $query->where('area', $area);
         }
+        if ($dealerId = $request->integer('dealer_id')) {
+            $query->where('dealer_id', $dealerId);
+        }
         if ($dealer = $request->string('dealer')->toString()) {
-            $query->where('dealer', 'like', "%{$dealer}%");
+            $query->where(function ($q) use ($dealer) {
+                $q->where('dealer', 'like', "%{$dealer}%")
+                    ->orWhereHas('dealerRecord', fn ($d) => $d->where('name', 'like', "%{$dealer}%"));
+            });
         }
         if ($eventId = $request->integer('event_id')) {
             $query->where('id', $eventId);
+        }
+        if ($personnel = $request->string('personnel')->toString()) {
+            $query->where(function ($q) use ($personnel) {
+                $q->whereHas('personnel', fn ($p) => $p->where('name', 'like', "%{$personnel}%"))
+                    ->orWhereHas('attendances', fn ($a) => $a->where('personnel_name', 'like', "%{$personnel}%"));
+            });
         }
 
         return $query->orderByDesc('event_date');

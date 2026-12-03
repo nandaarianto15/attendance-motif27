@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Edit3, History, Plus, Trash2, UserPlus, Users } from 'lucide-react';
+import { Calendar, CheckCircle2, Edit3, History, MapPin, Plus, Trash2, UserPlus, Users, XCircle } from 'lucide-react';
 import api from '@/lib/api';
 import { Team } from '@/types';
 import { useAuth } from '@/context/AuthContext';
@@ -8,11 +8,12 @@ import { Modal } from '@/components/ui/Modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SkeletonCard } from '@/components/ui/Skeleton';
+import { StatusBadge } from '@/components/ui/StatusBadge';
 
 const MEMBER_ROLES = ['PIC', 'Sales', 'Mekanik', 'Player', 'Singer', 'Crew'];
 
 export const TeamsPage: React.FC = () => {
-  const { hasPermission } = useAuth();
+  const { user, hasPermission, hasRole } = useAuth();
   const { showToast } = useToast();
 
   const [teams, setTeams] = useState<Team[]>([]);
@@ -24,9 +25,18 @@ export const TeamsPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
 
   const [memberModalTeam, setMemberModalTeam] = useState<Team | null>(null);
-  const [memberForm, setMemberForm] = useState({ name: '', role_in_team: 'Sales', phone: '' });
+  const [memberForm, setMemberForm] = useState({ name: '', role_in_team: 'Sales', phone: '', email: '' });
+  const [addingMember, setAddingMember] = useState(false);
 
+  // Team Activity History State
   const [historyTeam, setHistoryTeam] = useState<Team | null>(null);
+  const [historyData, setHistoryData] = useState<{ events: any[]; assignment_logs: any[] } | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [histDateFrom, setHistDateFrom] = useState('');
+  const [histDateTo, setHistDateTo] = useState('');
+  const [histEventId, setHistEventId] = useState('');
+  const [histMemberId, setHistMemberId] = useState('');
+
   const [deleteTarget, setDeleteTarget] = useState<Team | null>(null);
 
   const loadTeams = async () => {
@@ -44,6 +54,11 @@ export const TeamsPage: React.FC = () => {
   useEffect(() => {
     loadTeams();
   }, []);
+
+  const canManageSpecificTeam = (team: Team) => {
+    if (hasPermission('teams.manage')) return true;
+    return hasRole('pic') && team.pic_user_id === user?.id;
+  };
 
   const handleSaveTeam = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,14 +83,22 @@ export const TeamsPage: React.FC = () => {
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!memberModalTeam) return;
+    setAddingMember(true);
     try {
-      await api.post(`/teams/${memberModalTeam.id}/members`, memberForm);
-      showToast('success', 'Anggota Ditambahkan', `${memberForm.name} bergabung ke ${memberModalTeam.name}.`);
-      setMemberForm({ name: '', role_in_team: 'Sales', phone: '' });
+      const res = await api.post(`/teams/${memberModalTeam.id}/members`, {
+        name: memberForm.name,
+        role_in_team: memberForm.role_in_team,
+        phone: memberForm.phone,
+        email: memberForm.email || undefined,
+      });
+      showToast('success', 'Anggota & Akun Dibuat', res.data.message);
+      setMemberForm({ name: '', role_in_team: 'Sales', phone: '', email: '' });
       loadTeams();
       setMemberModalTeam(null);
     } catch (err: any) {
-      showToast('error', 'Gagal', err.response?.data?.message || 'Tidak dapat menambah anggota.');
+      showToast('error', 'Gagal', err.response?.data?.message || 'Nomor HP atau email sudah terdaftar.');
+    } finally {
+      setAddingMember(false);
     }
   };
 
@@ -84,8 +107,8 @@ export const TeamsPage: React.FC = () => {
       await api.delete(`/teams/${teamId}/members/${memberId}`);
       showToast('success', 'Anggota Dihapus', 'Anggota telah dikeluarkan dari team.');
       loadTeams();
-    } catch {
-      showToast('error', 'Gagal', 'Tidak dapat menghapus anggota.');
+    } catch (err: any) {
+      showToast('error', 'Gagal', err.response?.data?.message || 'Tidak dapat menghapus anggota.');
     }
   };
 
@@ -101,13 +124,40 @@ export const TeamsPage: React.FC = () => {
     }
   };
 
-  const openHistory = async (team: Team) => {
+  const loadHistory = async (team: Team, overrides?: { dateFrom?: string; dateTo?: string; eventId?: string; memberId?: string }) => {
+    setHistoryLoading(true);
     try {
-      const res = await api.get(`/teams/${team.id}`);
-      setHistoryTeam(res.data.data);
-    } catch {
-      showToast('error', 'Gagal', 'Tidak dapat memuat riwayat team.');
+      const df = overrides?.dateFrom ?? histDateFrom;
+      const dt = overrides?.dateTo ?? histDateTo;
+      const evId = overrides?.eventId ?? histEventId;
+      const memId = overrides?.memberId ?? histMemberId;
+
+      const res = await api.get(`/teams/${team.id}/history`, {
+        params: {
+          date_from: df || undefined,
+          date_to: dt || undefined,
+          event_id: evId || undefined,
+          member_id: memId || undefined,
+        },
+      });
+      setHistoryData({
+        events: res.data.events || [],
+        assignment_logs: res.data.assignment_logs || [],
+      });
+    } catch (err: any) {
+      showToast('error', 'Gagal', err.response?.data?.message || 'Tidak dapat memuat riwayat team.');
+    } finally {
+      setHistoryLoading(false);
     }
+  };
+
+  const openHistory = (team: Team) => {
+    setHistoryTeam(team);
+    setHistDateFrom('');
+    setHistDateTo('');
+    setHistEventId('');
+    setHistMemberId('');
+    loadHistory(team, { dateFrom: '', dateTo: '', eventId: '', memberId: '' });
   };
 
   return (
@@ -116,7 +166,7 @@ export const TeamsPage: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-zinc-900">Manajemen Team & Personil</h1>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Kelola team custom, role anggota (PIC, Sales, Mekanik, Player, Singer), kontak, dan riwayat penugasan.
+            Penambahan anggota otomatis membuat akun login (password awal = Nomor HP, wajib ganti saat login pertama).
           </p>
         </div>
         {hasPermission('teams.manage') && (
@@ -140,92 +190,95 @@ export const TeamsPage: React.FC = () => {
         <EmptyState icon={Users} title="Belum ada team" description="Buat team roadshow pertama Anda." />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {teams.map((team) => (
-            <div key={team.id} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs flex flex-col justify-between">
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="rounded-md bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700">
-                      {team.code}
-                    </span>
-                    <h3 className="text-base font-bold text-zinc-900 mt-1.5">{team.name}</h3>
-                    <p className="text-xs text-zinc-500">{team.area || 'Semua Area'}</p>
-                  </div>
-                  {hasPermission('teams.manage') && (
-                    <div className="flex gap-1">
-                      <button
-                        onClick={() => {
-                          setEditingTeam(team);
-                          setForm({
-                            name: team.name,
-                            code: team.code,
-                            area: team.area || '',
-                            description: team.description || '',
-                          });
-                          setTeamModal(true);
-                        }}
-                        className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-100"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        onClick={() => setDeleteTarget(team)}
-                        className="rounded-lg border border-zinc-200 p-1.5 text-red-600 hover:bg-red-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+          {teams.map((team) => {
+            const canEditMembers = canManageSpecificTeam(team);
+            return (
+              <div key={team.id} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs flex flex-col justify-between">
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="rounded-md bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                        {team.code}
+                      </span>
+                      <h3 className="text-base font-bold text-zinc-900 mt-1.5">{team.name}</h3>
+                      <p className="text-xs text-zinc-500">{team.area || 'Semua Area'}</p>
                     </div>
-                  )}
-                </div>
-
-                <div className="mt-4 pt-3 border-t border-zinc-100 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-zinc-700">Anggota ({team.members?.length ?? 0})</span>
                     {hasPermission('teams.manage') && (
-                      <button
-                        onClick={() => setMemberModalTeam(team)}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 hover:underline"
-                      >
-                        <UserPlus className="h-3 w-3" /> Tambah
-                      </button>
+                      <div className="flex gap-1">
+                        <button
+                          onClick={() => {
+                            setEditingTeam(team);
+                            setForm({
+                              name: team.name,
+                              code: team.code,
+                              area: team.area || '',
+                              description: team.description || '',
+                            });
+                            setTeamModal(true);
+                          }}
+                          className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-100"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => setDeleteTarget(team)}
+                          className="rounded-lg border border-zinc-200 p-1.5 text-red-600 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     )}
                   </div>
-                  <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
-                    {team.members?.map((m) => (
-                      <div key={m.id} className="flex items-center justify-between rounded-lg bg-zinc-50 px-2.5 py-1.5 text-xs">
-                        <div>
-                          <span className="font-semibold text-zinc-900">{m.name}</span>
-                          <span className="ml-1.5 text-[10px] font-semibold text-orange-600">{m.role_in_team}</span>
-                          {m.phone && <p className="text-[10px] text-zinc-500">{m.phone}</p>}
+
+                  <div className="mt-4 pt-3 border-t border-zinc-100 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-zinc-700">Anggota ({team.members?.length ?? 0})</span>
+                      {canEditMembers && (
+                        <button
+                          onClick={() => setMemberModalTeam(team)}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 hover:underline"
+                        >
+                          <UserPlus className="h-3 w-3" /> Tambah Anggota
+                        </button>
+                      )}
+                    </div>
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                      {team.members?.map((m) => (
+                        <div key={m.id} className="flex items-center justify-between rounded-lg bg-zinc-50 px-2.5 py-1.5 text-xs">
+                          <div>
+                            <span className="font-semibold text-zinc-900">{m.name}</span>
+                            <span className="ml-1.5 text-[10px] font-semibold text-orange-600">{m.role_in_team}</span>
+                            {m.phone && <p className="text-[10px] text-zinc-500">{m.phone}</p>}
+                          </div>
+                          {canEditMembers && (
+                            <button
+                              onClick={() => handleRemoveMember(team.id, m.id)}
+                              className="text-zinc-400 hover:text-red-600"
+                              title="Keluarkan anggota"
+                            >
+                              &times;
+                            </button>
+                          )}
                         </div>
-                        {hasPermission('teams.manage') && (
-                          <button
-                            onClick={() => handleRemoveMember(team.id, m.id)}
-                            className="text-zinc-400 hover:text-red-600"
-                            title="Keluarkan anggota"
-                          >
-                            &times;
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="mt-4 pt-3 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
-                <span>
-                  {team.events_count ?? 0} Event • {team.attendances_count ?? 0} Absensi
-                </span>
-                <button
-                  onClick={() => openHistory(team)}
-                  className="inline-flex items-center gap-1 font-semibold text-zinc-800 hover:text-red-600"
-                >
-                  <History className="h-3.5 w-3.5" /> Riwayat
-                </button>
+                <div className="mt-4 pt-3 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
+                  <span>
+                    {team.events_count ?? 0} Event • {team.attendances_count ?? 0} Absensi
+                  </span>
+                  <button
+                    onClick={() => openHistory(team)}
+                    className="inline-flex items-center gap-1 font-semibold text-zinc-800 hover:text-red-600"
+                  >
+                    <History className="h-3.5 w-3.5" /> Riwayat Aktivitas
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -287,11 +340,12 @@ export const TeamsPage: React.FC = () => {
         </form>
       </Modal>
 
-      {/* Add Member Modal */}
+      {/* Add Member + Auto Account Modal */}
       <Modal
         open={!!memberModalTeam}
         onClose={() => setMemberModalTeam(null)}
-        title={`Tambah Anggota — ${memberModalTeam?.name}`}
+        title={`Tambah Anggota: ${memberModalTeam?.name}`}
+        subtitle="Akun login website akan dibuat otomatis dengan password awal = Nomor HP."
         maxWidth="md"
       >
         <form onSubmit={handleAddMember} className="space-y-3.5">
@@ -320,11 +374,23 @@ export const TeamsPage: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1">No. HP / WhatsApp</label>
+            <label className="block text-xs font-semibold text-zinc-700 mb-1">Nomor HP (Wajib & Unik) *</label>
             <input
               type="text"
+              required
               value={memberForm.phone}
               onChange={(e) => setMemberForm({ ...memberForm, phone: e.target.value })}
+              placeholder="08123456789"
+              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-zinc-700 mb-1">Email (Opsional)</label>
+            <input
+              type="email"
+              value={memberForm.email}
+              onChange={(e) => setMemberForm({ ...memberForm, email: e.target.value })}
+              placeholder="Kosongkan untuk generate otomatis"
               className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm"
             />
           </div>
@@ -332,38 +398,181 @@ export const TeamsPage: React.FC = () => {
             <button type="button" onClick={() => setMemberModalTeam(null)} className="rounded-xl border border-zinc-200 px-4 py-2 text-xs font-semibold">
               Batal
             </button>
-            <button type="submit" className="rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white">
-              Tambahkan
+            <button type="submit" disabled={addingMember} className="rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white">
+              {addingMember ? 'Memproses...' : 'Tambahkan & Buat Akun'}
             </button>
           </div>
         </form>
       </Modal>
 
-      {/* History Modal */}
+      {/* Rich Team Activity History Modal */}
       <Modal
         open={!!historyTeam}
         onClose={() => setHistoryTeam(null)}
-        title={`Riwayat Penugasan — ${historyTeam?.name}`}
-        maxWidth="2xl"
+        title={`Riwayat Aktivitas: ${historyTeam?.name}`}
+        subtitle="Data relasional event, absensi check-in/out, kehadiran anggota, laporan, dan log perubahan penugasan."
+        maxWidth="4xl"
       >
         {historyTeam && (
-          <div className="space-y-3 text-xs">
-            {historyTeam.events?.length ? (
-              historyTeam.events.map((ev) => (
-                <div key={ev.id} className="flex items-center justify-between rounded-xl border border-zinc-200 p-3">
-                  <div>
-                    <p className="font-semibold text-zinc-900">{ev.name}</p>
-                    <p className="text-zinc-500">
-                      {ev.event_date} • {ev.location_name} ({ev.area})
-                    </p>
-                  </div>
-                  <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-semibold uppercase text-[10px]">
-                    {ev.status}
-                  </span>
-                </div>
-              ))
+          <div className="space-y-4 text-xs">
+            {/* Filters */}
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+              <input
+                type="date"
+                value={histDateFrom}
+                onChange={(e) => {
+                  setHistDateFrom(e.target.value);
+                  loadHistory(historyTeam, { dateFrom: e.target.value });
+                }}
+                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs"
+              />
+              <input
+                type="date"
+                value={histDateTo}
+                onChange={(e) => {
+                  setHistDateTo(e.target.value);
+                  loadHistory(historyTeam, { dateTo: e.target.value });
+                }}
+                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs"
+              />
+              <select
+                value={histMemberId}
+                onChange={(e) => {
+                  setHistMemberId(e.target.value);
+                  loadHistory(historyTeam, { memberId: e.target.value });
+                }}
+                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="">Semua Anggota</option>
+                {historyTeam.members?.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.role_in_team})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => openHistory(historyTeam)}
+                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-zinc-100"
+              >
+                Reset Filter
+              </button>
+            </div>
+
+            {historyLoading ? (
+              <p className="text-center py-8 text-zinc-500">Memuat riwayat team...</p>
+            ) : !historyData?.events?.length ? (
+              <p className="text-center py-8 text-zinc-500">Belum ada riwayat event untuk filter ini.</p>
             ) : (
-              <p className="text-zinc-500 text-center py-6">Belum ada riwayat event untuk team ini.</p>
+              <div className="space-y-3">
+                {historyData.events.map((ev) => (
+                  <div key={ev.id} className="rounded-xl border border-zinc-200 p-4 space-y-3 bg-white">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-bold text-red-600">{ev.event_code}</span>
+                        <h4 className="text-sm font-bold text-zinc-900">{ev.name}</h4>
+                        <p className="text-zinc-500 flex items-center gap-2 mt-0.5">
+                          <span className="inline-flex items-center gap-1"><Calendar className="h-3 w-3" /> {ev.event_date}</span>
+                          <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" /> {ev.location_name} ({ev.area})</span>
+                        </p>
+                      </div>
+                      <StatusBadge status={ev.status} />
+                    </div>
+
+                    {/* Assigned vs Present/Absent Members */}
+                    <div>
+                      <p className="font-semibold text-zinc-700 mb-1.5">
+                        Kehadiran Anggota ({ev.present_count}/{ev.assigned_members.length} Hadir):
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ev.assigned_members.map((m: any, idx: number) => (
+                          <span
+                            key={idx}
+                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium border ${
+                              m.present
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-zinc-100 text-zinc-500 border-zinc-200'
+                            }`}
+                          >
+                            {m.present ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+                            {m.name} ({m.role})
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Attendance & Activity Summary */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-lg bg-zinc-50 p-3">
+                      <div>
+                        <p className="font-semibold text-zinc-800">Riwayat Check-In / Out</p>
+                        {ev.attendance ? (
+                          <p className="text-zinc-600 mt-0.5">
+                            PIC: <b>{ev.attendance.personnel_name}</b> • In:{' '}
+                            {ev.attendance.check_in_at
+                              ? new Date(ev.attendance.check_in_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+                              : '-'}{' '}
+                            • Out:{' '}
+                            {ev.attendance.check_out_at
+                              ? new Date(ev.attendance.check_out_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+                              : '-'}
+                          </p>
+                        ) : (
+                          <p className="text-zinc-400 mt-0.5">Belum ada absensi</p>
+                        )}
+                      </div>
+                      <div>
+                        <p className="font-semibold text-zinc-800">Aktivitas & Laporan Motif27</p>
+                        {ev.activity_report ? (
+                          <p className="text-zinc-600 mt-0.5">
+                            Visitor: <b>{ev.activity_report.visitors_count}</b> • Prospek:{' '}
+                            <b>{ev.activity_report.hot_prospect}</b> • Deal: <b>{ev.activity_report.deal_on_spot}</b>
+                          </p>
+                        ) : (
+                          <p className="text-zinc-400 mt-0.5">Belum ada laporan</p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Photos */}
+                    {(ev.attendance?.check_in_photo_url || ev.activity_report?.photos?.length > 0) && (
+                      <div className="flex flex-wrap gap-2">
+                        {ev.attendance?.check_in_photo_url && (
+                          <a href={ev.attendance.check_in_photo_url} target="_blank" rel="noreferrer" className="text-[11px] font-semibold text-red-600 underline">
+                            Foto Check-In
+                          </a>
+                        )}
+                        {ev.attendance?.check_out_photo_url && (
+                          <a href={ev.attendance.check_out_photo_url} target="_blank" rel="noreferrer" className="text-[11px] font-semibold text-orange-600 underline">
+                            Foto Check-Out
+                          </a>
+                        )}
+                        {ev.activity_report?.photos?.map((ph: any, i: number) => (
+                          <a key={ph.id} href={ph.photo_url} target="_blank" rel="noreferrer" className="text-[11px] font-semibold text-zinc-700 underline">
+                            Dokumentasi #{i + 1}
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                {/* Assignment Change Logs */}
+                {historyData.assignment_logs?.length > 0 && (
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2">
+                    <h4 className="font-bold text-zinc-900">Riwayat Perubahan Penugasan</h4>
+                    {historyData.assignment_logs.map((log) => (
+                      <div key={log.id} className="flex items-center justify-between text-[11px] border-b border-zinc-200/70 pb-1.5 last:border-0 last:pb-0">
+                        <span className="text-zinc-700">
+                          <b>{log.event?.name}</b>: {log.description} ({log.changer?.name || 'Sistem'})
+                        </span>
+                        <span className="text-zinc-400 whitespace-nowrap ml-2">
+                          {new Date(log.created_at).toLocaleDateString('id-ID')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}

@@ -3,8 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Attendance;
+use App\Models\Dealer;
+use App\Models\EventAssignmentLog;
 use App\Models\RoadshowEvent;
 use App\Services\NotificationService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -15,7 +19,7 @@ class EventController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
-        $query = RoadshowEvent::with(['team.pic', 'personnel', 'attendances', 'activityReport']);
+        $query = RoadshowEvent::with(['team.pic', 'dealerRecord', 'personnel', 'attendances', 'activityReport']);
 
         // RBAC scope
         if (!in_array($user->role?->name, ['super_admin', 'admin'], true)) {
@@ -26,13 +30,19 @@ class EventController extends Controller
             });
         }
 
+        if ($request->boolean('assignable_only')) {
+            $query->whereIn('status', ['scheduled', 'ongoing'])
+                ->whereDate('event_date', '>=', Carbon::today()->toDateString());
+        }
+
         if ($search = $request->string('search')->toString()) {
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
                     ->orWhere('event_code', 'like', "%{$search}%")
                     ->orWhere('location_name', 'like', "%{$search}%")
                     ->orWhere('dealer', 'like', "%{$search}%")
-                    ->orWhere('area', 'like', "%{$search}%");
+                    ->orWhere('area', 'like', "%{$search}%")
+                    ->orWhere('province', 'like', "%{$search}%");
             });
         }
 
@@ -42,6 +52,10 @@ class EventController extends Controller
 
         if ($teamId = $request->integer('team_id')) {
             $query->where('team_id', $teamId);
+        }
+
+        if ($dealerId = $request->integer('dealer_id')) {
+            $query->where('dealer_id', $dealerId);
         }
 
         if ($status = $request->string('status')->toString()) {
@@ -74,10 +88,20 @@ class EventController extends Controller
     {
         $validated = $this->validateEvent($request);
 
+        if (!empty($validated['personnel']) && Carbon::parse($validated['event_date'])->lt(Carbon::today())) {
+            return response()->json([
+                'message' => 'Event dengan tanggal lampau tidak dapat diberikan penugasan baru.',
+            ], 422);
+        }
+
         $event = DB::transaction(function () use ($validated, $request) {
+            $dealer = !empty($validated['dealer_id']) ? Dealer::find($validated['dealer_id']) : null;
             $code = 'RDS-' . now()->format('Ym') . '-' . strtoupper(Str::random(4));
+
             $event = RoadshowEvent::create([
                 ...collect($validated)->except('personnel')->toArray(),
+                'dealer' => $dealer?->name ?? ($validated['dealer'] ?? null),
+                'custom_team_name' => null,
                 'event_code' => $code,
                 'created_by' => $request->user()->id,
             ]);
@@ -86,7 +110,16 @@ class EventController extends Controller
                 $this->syncPersonnel($event, $validated['personnel']);
             }
 
-            return $event->load(['team', 'personnel']);
+            EventAssignmentLog::create([
+                'roadshow_event_id' => $event->id,
+                'team_id' => $event->team_id,
+                'changed_by' => $request->user()->id,
+                'action' => 'assigned',
+                'description' => 'Penugasan awal dibuat dengan ' . count($validated['personnel'] ?? []) . ' personil.',
+                'snapshot' => $validated['personnel'] ?? [],
+            ]);
+
+            return $event->load(['team', 'dealerRecord', 'personnel']);
         });
 
         return response()->json([
@@ -97,7 +130,15 @@ class EventController extends Controller
 
     public function show(RoadshowEvent $event): JsonResponse
     {
-        $event->load(['team.members', 'personnel', 'attendances.members', 'activityReport.photos', 'creator']);
+        $event->load([
+            'team.members',
+            'dealerRecord',
+            'personnel',
+            'attendances.members',
+            'activityReport.photos',
+            'assignmentLogs.changer:id,name',
+            'creator:id,name',
+        ]);
 
         return response()->json(['data' => $event]);
     }
@@ -109,16 +150,42 @@ class EventController extends Controller
             return response()->json(['message' => 'PIC hanya dapat mengubah event milik timnya.'], 403);
         }
 
-        $validated = $this->validateEvent($request, $event->id);
+        $validated = $this->validateEvent($request);
 
-        $event = DB::transaction(function () use ($event, $validated) {
-            $event->update(collect($validated)->except('personnel')->toArray());
+        $isPastOrFinished = in_array($event->status, ['completed', 'cancelled'], true)
+            || Carbon::parse($event->event_date)->lt(Carbon::today());
 
-            if (array_key_exists('personnel', $validated)) {
+        $teamChanged = (int) ($validated['team_id'] ?? 0) !== (int) ($event->team_id ?? 0);
+        $personnelSubmitted = array_key_exists('personnel', $validated);
+
+        if ($isPastOrFinished && $teamChanged) {
+            return response()->json([
+                'message' => 'Event lampau atau selesai tidak dapat diubah penugasan team-nya.',
+            ], 422);
+        }
+
+        $event = DB::transaction(function () use ($request, $event, $validated, $isPastOrFinished, $teamChanged, $personnelSubmitted) {
+            $dealer = !empty($validated['dealer_id']) ? Dealer::find($validated['dealer_id']) : null;
+
+            $event->update([
+                ...collect($validated)->except('personnel')->toArray(),
+                'dealer' => $dealer?->name ?? ($validated['dealer'] ?? $event->dealer),
+                'custom_team_name' => null,
+            ]);
+
+            if ($personnelSubmitted && !$isPastOrFinished) {
                 $this->syncPersonnel($event, $validated['personnel'] ?? []);
+                EventAssignmentLog::create([
+                    'roadshow_event_id' => $event->id,
+                    'team_id' => $event->team_id,
+                    'changed_by' => $request->user()->id,
+                    'action' => $teamChanged ? 'team_changed' : 'updated',
+                    'description' => 'Penugasan personil diperbarui (' . count($validated['personnel'] ?? []) . ' personil).',
+                    'snapshot' => $validated['personnel'] ?? [],
+                ]);
             }
 
-            return $event->load(['team', 'personnel']);
+            return $event->load(['team', 'dealerRecord', 'personnel']);
         });
 
         return response()->json([
@@ -134,6 +201,57 @@ class EventController extends Controller
         return response()->json(['message' => 'Jadwal roadshow berhasil dihapus.']);
     }
 
+    public function attendanceStatus(RoadshowEvent $event): JsonResponse
+    {
+        $event->load(['team.members', 'dealerRecord', 'personnel', 'attendances.members']);
+
+        $assignedMembers = $event->personnel->isNotEmpty()
+            ? $event->personnel->map(fn ($p) => [
+                'team_member_id' => $p->team_member_id,
+                'user_id' => $p->user_id,
+                'name' => $p->name,
+                'role' => $p->role,
+                'phone' => $p->phone,
+            ])
+            : ($event->team?->members->map(fn ($m) => [
+                'team_member_id' => $m->id,
+                'user_id' => $m->user_id,
+                'name' => $m->name,
+                'role' => $m->role_in_team,
+                'phone' => $m->phone,
+            ]) ?? collect());
+
+        $checkedInNames = collect();
+        $checkedInMemberIds = collect();
+
+        foreach ($event->attendances as $att) {
+            $checkedInNames->push(mb_strtolower(trim($att->personnel_name)));
+            foreach ($att->members as $m) {
+                if ($m->team_member_id) {
+                    $checkedInMemberIds->push($m->team_member_id);
+                }
+                $checkedInNames->push(mb_strtolower(trim($m->name)));
+            }
+        }
+
+        $membersWithStatus = $assignedMembers->map(function ($m) use ($checkedInMemberIds, $checkedInNames) {
+            $isPresent = ($m['team_member_id'] && $checkedInMemberIds->contains($m['team_member_id']))
+                || $checkedInNames->contains(mb_strtolower(trim($m['name'])));
+
+            return [
+                ...$m,
+                'checked_in' => $isPresent,
+            ];
+        })->values();
+
+        return response()->json([
+            'event' => $event,
+            'members' => $membersWithStatus,
+            'has_attendance' => $event->attendances->isNotEmpty(),
+            'active_attendance' => $event->attendances->first(),
+        ]);
+    }
+
     public function triggerReminders(NotificationService $notificationService): JsonResponse
     {
         $result = $notificationService->processEventReminders();
@@ -144,21 +262,23 @@ class EventController extends Controller
         ]);
     }
 
-    private function validateEvent(Request $request, ?int $ignoreId = null): array
+    private function validateEvent(Request $request): array
     {
         return $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'event_date' => ['required', 'date'],
             'start_time' => ['nullable', 'string', 'max:20'],
             'end_time' => ['nullable', 'string', 'max:20'],
-            'team_id' => ['nullable', 'exists:teams,id'],
-            'custom_team_name' => ['nullable', 'string', 'max:150'],
+            'team_id' => ['required', 'exists:teams,id'],
+            'dealer_id' => ['required', 'exists:dealers,id'],
             'dealer' => ['nullable', 'string', 'max:150'],
             'area' => ['required', 'string', 'max:120'],
+            'province' => ['required', 'string', 'max:120'],
+            'regency' => ['required', 'string', 'max:120'],
+            'district' => ['required', 'string', 'max:120'],
+            'village' => ['required', 'string', 'max:120'],
             'location_name' => ['required', 'string', 'max:255'],
-            'district' => ['nullable', 'string', 'max:120'],
-            'regency' => ['nullable', 'string', 'max:120'],
-            'address' => ['nullable', 'string'],
+            'address' => ['required', 'string'],
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180'],
             'status' => ['nullable', 'in:scheduled,ongoing,completed,cancelled'],

@@ -15,8 +15,20 @@ export interface User {
   phone?: string | null;
   position?: string | null;
   is_active: boolean;
+  must_change_password?: boolean;
   role: Role | null;
   permissions: string[];
+}
+
+export interface Dealer {
+  id: number;
+  name: string;
+  pic_name?: string | null;
+  contact_name?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  is_active: boolean;
+  events_count?: number;
 }
 
 export interface TeamMember {
@@ -64,13 +76,17 @@ export interface RoadshowEvent {
   start_time?: string | null;
   end_time?: string | null;
   team_id?: number | null;
+  dealer_id?: number | null;
   custom_team_name?: string | null;
   team_display_name: string;
   team?: Team | null;
   dealer?: string | null;
+  dealer_record?: Dealer | null;
   area: string;
+  province?: string | null;
   location_name: string;
   district?: string | null;
+  village?: string | null;
   regency?: string | null;
   address?: string | null;
   latitude?: number | null;

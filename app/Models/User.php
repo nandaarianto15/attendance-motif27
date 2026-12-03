@@ -23,6 +23,7 @@ class User extends Authenticatable
         'position',
         'avatar',
         'is_active',
+        'must_change_password',
         'password',
     ];
 
@@ -37,6 +38,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_active' => 'boolean',
+            'must_change_password' => 'boolean',
         ];
     }
 

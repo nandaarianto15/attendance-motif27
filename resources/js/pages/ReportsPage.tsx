@@ -147,19 +147,19 @@ export const ReportsPage: React.FC = () => {
       report_date: ev.event_date,
       location_name: ev.location_name,
       area: ev.area,
-      dealer: ev.dealer || '',
+      dealer: ev.dealer_record?.name || ev.dealer || '',
       district: ev.district || '',
       regency: ev.regency || '',
-      player_name: player?.name || prev.player_name,
-      player_phone: player?.phone || prev.player_phone,
-      singer_name: singer?.name || prev.singer_name,
-      singer_phone: singer?.phone || prev.singer_phone,
+      player_name: player?.name || '',
+      player_phone: player?.phone || '',
+      singer_name: singer?.name || '',
+      singer_phone: singer?.phone || '',
       check_in_time: att?.check_in_at
         ? new Date(att.check_in_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-        : ev.start_time || prev.check_in_time,
+        : ev.start_time || '',
       check_out_time: att?.check_out_at
         ? new Date(att.check_out_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-        : ev.end_time || prev.check_out_time,
+        : ev.end_time || '',
     }));
   };
 

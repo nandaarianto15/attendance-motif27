@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\ActivityReportController;
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\DealerController;
 use App\Http\Controllers\Api\EventController;
 use App\Http\Controllers\Api\MonitoringController;
 use App\Http\Controllers\Api\NotificationController;
@@ -16,13 +17,22 @@ Route::post('/auth/login', [AuthController::class, 'login']);
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/auth/me', [AuthController::class, 'me']);
     Route::post('/auth/logout', [AuthController::class, 'logout']);
+    Route::post('/auth/change-password', [AuthController::class, 'changePassword']);
 
     Route::get('/dashboard', [DashboardController::class, 'index'])->middleware('permission:dashboard.view');
+
+    // Dealers
+    Route::get('/dealers', [DealerController::class, 'index'])->middleware('permission:events.view');
+    Route::post('/dealers', [DealerController::class, 'store'])->middleware('permission:events.create');
+    Route::get('/dealers/{dealer}', [DealerController::class, 'show'])->middleware('permission:events.view');
+    Route::put('/dealers/{dealer}', [DealerController::class, 'update'])->middleware('permission:events.update');
+    Route::delete('/dealers/{dealer}', [DealerController::class, 'destroy'])->middleware('permission:events.delete');
 
     // Roadshow Events
     Route::get('/events', [EventController::class, 'index'])->middleware('permission:events.view');
     Route::post('/events', [EventController::class, 'store'])->middleware('permission:events.create');
     Route::get('/events/{event}', [EventController::class, 'show'])->middleware('permission:events.view');
+    Route::get('/events/{event}/attendance-status', [EventController::class, 'attendanceStatus'])->middleware('permission:attendance.view');
     Route::put('/events/{event}', [EventController::class, 'update'])->middleware('permission:events.update');
     Route::delete('/events/{event}', [EventController::class, 'destroy'])->middleware('permission:events.delete');
     Route::post('/events/reminders/run', [EventController::class, 'triggerReminders'])->middleware('permission:events.create');
@@ -31,10 +41,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/teams', [TeamController::class, 'index'])->middleware('permission:teams.view');
     Route::post('/teams', [TeamController::class, 'store'])->middleware('permission:teams.manage');
     Route::get('/teams/{team}', [TeamController::class, 'show'])->middleware('permission:teams.view');
+    Route::get('/teams/{team}/history', [TeamController::class, 'history'])->middleware('permission:teams.view');
     Route::put('/teams/{team}', [TeamController::class, 'update'])->middleware('permission:teams.manage');
     Route::delete('/teams/{team}', [TeamController::class, 'destroy'])->middleware('permission:teams.manage');
-    Route::post('/teams/{team}/members', [TeamController::class, 'addMember'])->middleware('permission:teams.manage');
-    Route::delete('/teams/{team}/members/{member}', [TeamController::class, 'removeMember'])->middleware('permission:teams.manage');
+    Route::post('/teams/{team}/members', [TeamController::class, 'addMember'])->middleware('permission:teams.view');
+    Route::delete('/teams/{team}/members/{member}', [TeamController::class, 'removeMember'])->middleware('permission:teams.view');
 
     // Attendance
     Route::get('/attendances', [AttendanceController::class, 'index'])->middleware('permission:attendance.view');

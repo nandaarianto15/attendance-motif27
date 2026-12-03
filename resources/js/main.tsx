@@ -8,6 +8,7 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { LoginPage } from '@/pages/LoginPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { EventsPage } from '@/pages/EventsPage';
+import { DealersPage } from '@/pages/DealersPage';
 import { AttendancePage } from '@/pages/AttendancePage';
 import { ReportsPage } from '@/pages/ReportsPage';
 import { TeamsPage } from '@/pages/TeamsPage';
@@ -60,6 +61,14 @@ const AppRoutes: React.FC = () => {
           element={
             <ProtectedRoute permission="events.view">
               <EventsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="dealers"
+          element={
+            <ProtectedRoute permission="events.view">
+              <DealersPage />
             </ProtectedRoute>
           }
         />

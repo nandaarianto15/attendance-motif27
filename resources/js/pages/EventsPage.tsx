@@ -1,18 +1,21 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   BellRing,
   Calendar as CalendarIcon,
   Edit3,
+  Eye,
   List,
   MapPin,
   Plus,
+  RotateCcw,
   Search,
   Trash2,
   Users,
 } from 'lucide-react';
 import api from '@/lib/api';
-import { EventPersonnel, RoadshowEvent, Team } from '@/types';
+import { Dealer, EventPersonnel, RoadshowEvent, Team } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { Modal } from '@/components/ui/Modal';
@@ -20,22 +23,24 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SkeletonTable } from '@/components/ui/Skeleton';
 import { StatusBadge } from '@/components/ui/StatusBadge';
-import { LeafletMapPicker } from '@/components/map/LeafletMapPicker';
+import { LeafletMapPicker, ReverseGeocodeAddress } from '@/components/map/LeafletMapPicker';
 
 const ROLES = ['PIC', 'Sales', 'Mekanik', 'Player', 'Singer', 'Crew'];
+const todayStr = () => new Date().toISOString().slice(0, 10);
 
 const emptyForm = {
   name: '',
-  event_date: new Date().toISOString().slice(0, 10),
+  event_date: todayStr(),
   start_time: '09:00',
   end_time: '17:00',
   team_id: '' as string | number,
-  custom_team_name: '',
-  dealer: '',
+  dealer_id: '' as string | number,
   area: '',
-  location_name: '',
-  district: '',
+  province: '',
   regency: '',
+  district: '',
+  village: '',
+  location_name: '',
   address: '',
   latitude: null as number | null,
   longitude: null as number | null,
@@ -47,9 +52,11 @@ const emptyForm = {
 export const EventsPage: React.FC = () => {
   const { hasPermission } = useAuth();
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [events, setEvents] = useState<RoadshowEvent[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
+  const [dealers, setDealers] = useState<Dealer[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
 
@@ -66,6 +73,10 @@ export const EventsPage: React.FC = () => {
   const [editingEvent, setEditingEvent] = useState<RoadshowEvent | null>(null);
   const [form, setForm] = useState({ ...emptyForm });
   const [saving, setSaving] = useState(false);
+
+  // Detail Modal
+  const [detailEvent, setDetailEvent] = useState<RoadshowEvent | null>(null);
+
   const [deleteTarget, setDeleteTarget] = useState<RoadshowEvent | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -74,10 +85,14 @@ export const EventsPage: React.FC = () => {
   const [customPersonRole, setCustomPersonRole] = useState('Sales');
   const [customPersonPhone, setCustomPersonPhone] = useState('');
 
-  const loadTeams = async () => {
+  const loadMasterData = async () => {
     try {
-      const res = await api.get('/teams');
-      setTeams(res.data.data || []);
+      const [teamRes, dealerRes] = await Promise.all([
+        api.get('/teams'),
+        api.get('/dealers', { params: { active_only: true } }),
+      ]);
+      setTeams(teamRes.data.data || []);
+      setDealers(dealerRes.data.data || []);
     } catch {
       // ignore
     }
@@ -106,16 +121,35 @@ export const EventsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    loadTeams();
+    loadMasterData();
   }, []);
 
   useEffect(() => {
     loadEvents();
   }, [page, search, areaFilter, teamFilter, statusFilter, viewMode]);
 
+  // Open detail modal if ?detail=ID is present (e.g. from Dashboard Calendar)
+  useEffect(() => {
+    const detailId = searchParams.get('detail');
+    if (detailId) {
+      api
+        .get(`/events/${detailId}`)
+        .then((res) => setDetailEvent(res.data.data))
+        .catch(() => {});
+    }
+  }, [searchParams]);
+
+  const closeDetail = () => {
+    setDetailEvent(null);
+    if (searchParams.has('detail')) {
+      searchParams.delete('detail');
+      setSearchParams(searchParams, { replace: true });
+    }
+  };
+
   const openCreate = () => {
     setEditingEvent(null);
-    setForm({ ...emptyForm, personnel: [] });
+    setForm({ ...emptyForm, event_date: todayStr(), personnel: [] });
     setModalOpen(true);
   };
 
@@ -127,12 +161,13 @@ export const EventsPage: React.FC = () => {
       start_time: ev.start_time || '',
       end_time: ev.end_time || '',
       team_id: ev.team_id || '',
-      custom_team_name: ev.custom_team_name || '',
-      dealer: ev.dealer || '',
+      dealer_id: ev.dealer_id || '',
       area: ev.area,
-      location_name: ev.location_name,
-      district: ev.district || '',
+      province: ev.province || '',
       regency: ev.regency || '',
+      district: ev.district || '',
+      village: ev.village || '',
+      location_name: ev.location_name,
       address: ev.address || '',
       latitude: ev.latitude ?? null,
       longitude: ev.longitude ?? null,
@@ -143,7 +178,12 @@ export const EventsPage: React.FC = () => {
     setModalOpen(true);
   };
 
+  const isEditingFinishedOrPast =
+    !!editingEvent &&
+    (['completed', 'cancelled'].includes(editingEvent.status) || editingEvent.event_date < todayStr());
+
   const handleTeamSelect = (teamIdStr: string) => {
+    if (isEditingFinishedOrPast) return;
     const teamId = teamIdStr ? Number(teamIdStr) : '';
     const selectedTeam = teams.find((t) => t.id === teamId);
     const autoPersonnel: EventPersonnel[] =
@@ -163,8 +203,19 @@ export const EventsPage: React.FC = () => {
     }));
   };
 
+  const handleAddressResolved = (addr: ReverseGeocodeAddress) => {
+    setForm((prev) => ({
+      ...prev,
+      province: addr.province || prev.province,
+      regency: addr.regency || prev.regency,
+      district: addr.district || prev.district,
+      village: addr.village || prev.village,
+      address: addr.address || prev.address,
+    }));
+  };
+
   const addCustomPersonnel = () => {
-    if (!customPersonName.trim()) return;
+    if (!customPersonName.trim() || isEditingFinishedOrPast) return;
     setForm((prev) => ({
       ...prev,
       personnel: [
@@ -181,6 +232,7 @@ export const EventsPage: React.FC = () => {
   };
 
   const removePersonnel = (idx: number) => {
+    if (isEditingFinishedOrPast) return;
     setForm((prev) => ({
       ...prev,
       personnel: prev.personnel.filter((_, i) => i !== idx),
@@ -189,11 +241,17 @@ export const EventsPage: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingEvent && form.event_date < todayStr() && form.personnel.length > 0) {
+      showToast('error', 'Tanggal Tidak Valid', 'Event lampau tidak boleh diberikan penugasan baru.');
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
         ...form,
-        team_id: form.team_id === '' ? null : Number(form.team_id),
+        team_id: Number(form.team_id),
+        dealer_id: Number(form.dealer_id),
       };
       if (editingEvent) {
         await api.put(`/events/${editingEvent.id}`, payload);
@@ -241,12 +299,21 @@ export const EventsPage: React.FC = () => {
 
   const uniqueAreas = Array.from(new Set(teams.map((t) => t.area).filter(Boolean) as string[]));
 
-  // Calendar grouping
   const calendarGroups = events.reduce<Record<string, RoadshowEvent[]>>((acc, ev) => {
     acc[ev.event_date] = acc[ev.event_date] || [];
     acc[ev.event_date].push(ev);
     return acc;
   }, {});
+
+  const hasActiveFilters = Boolean(search || areaFilter || teamFilter || statusFilter);
+
+  const handleResetFilters = () => {
+    setSearch('');
+    setAreaFilter('');
+    setTeamFilter('');
+    setStatusFilter('');
+    setPage(1);
+  };
 
   return (
     <div className="space-y-5">
@@ -255,7 +322,7 @@ export const EventsPage: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-zinc-900">Jadwal Roadshow</h1>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Kelola titik lokasi peta, team, personil, dan pengingat otomatis H-7 hingga hari H.
+            Kelola titik lokasi pada Map, dealer terhubung, team, personil, dan pengingat otomatis H-7 hingga hari H.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -306,7 +373,7 @@ export const EventsPage: React.FC = () => {
       </div>
 
       {/* Filters */}
-      <div className="rounded-2xl border border-zinc-200 bg-white p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="rounded-2xl border border-zinc-200 bg-white p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="relative">
           <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -364,6 +431,15 @@ export const EventsPage: React.FC = () => {
           <option value="completed">Selesai</option>
           <option value="cancelled">Dibatalkan</option>
         </select>
+        <button
+          type="button"
+          onClick={handleResetFilters}
+          disabled={!hasActiveFilters}
+          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          Reset Filter
+        </button>
       </div>
 
       {/* Content */}
@@ -390,7 +466,7 @@ export const EventsPage: React.FC = () => {
                 {list.map((ev) => (
                   <div
                     key={ev.id}
-                    onClick={() => hasPermission('events.update') && openEdit(ev)}
+                    onClick={() => setDetailEvent(ev)}
                     className="rounded-xl border border-zinc-100 bg-zinc-50 p-3 hover:border-red-200 cursor-pointer transition-colors"
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -412,10 +488,10 @@ export const EventsPage: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-600 font-semibold">
                 <tr>
-                  <th className="px-4 py-3">Event</th>
+                  <th className="px-4 py-3">Event & Dealer</th>
                   <th className="px-4 py-3">Tanggal & Jam</th>
                   <th className="px-4 py-3">Team & Personil</th>
-                  <th className="px-4 py-3">Lokasi & Area</th>
+                  <th className="px-4 py-3">Lokasi & Alamat</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3 text-right">Aksi</th>
                 </tr>
@@ -426,7 +502,7 @@ export const EventsPage: React.FC = () => {
                     <td className="px-4 py-3.5">
                       <span className="text-[11px] font-semibold text-red-600">{ev.event_code}</span>
                       <p className="font-semibold text-zinc-900 mt-0.5">{ev.name}</p>
-                      <p className="text-[11px] text-zinc-500">{ev.dealer || 'Dealer belum diisi'}</p>
+                      <p className="text-[11px] text-zinc-500">{ev.dealer_record?.name || ev.dealer || 'Dealer belum dipilih'}</p>
                       {!ev.is_complete && (
                         <span className="mt-1 inline-flex items-center gap-1 rounded bg-orange-50 px-1.5 py-0.5 text-[10px] font-medium text-orange-700 border border-orange-200">
                           <AlertCircle className="h-3 w-3" />
@@ -464,6 +540,13 @@ export const EventsPage: React.FC = () => {
                     </td>
                     <td className="px-4 py-3.5 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
+                        <button
+                          onClick={() => setDetailEvent(ev)}
+                          className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+                          title="Detail Event"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                        </button>
                         {hasPermission('events.update') && (
                           <button
                             onClick={() => openEdit(ev)}
@@ -520,10 +603,16 @@ export const EventsPage: React.FC = () => {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingEvent ? 'Edit Jadwal Roadshow' : 'Buat Jadwal Roadshow Baru'}
-        subtitle="Lengkapi detail event, pin lokasi pada peta, dan assign personil team."
+        subtitle="Pilih lokasi pada Map untuk mengisi alamat administratif otomatis, lalu tentukan dealer dan team."
         maxWidth="4xl"
       >
         <form onSubmit={handleSave} className="space-y-5">
+          {isEditingFinishedOrPast && (
+            <div className="rounded-xl border border-orange-200 bg-orange-50 px-3.5 py-2.5 text-xs text-orange-800">
+              Event ini sudah lewat atau selesai. Penugasan team dan personil dikunci agar riwayat tidak berubah.
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-zinc-700 mb-1">Nama Event *</label>
@@ -542,6 +631,7 @@ export const EventsPage: React.FC = () => {
               <input
                 type="date"
                 required
+                min={!editingEvent ? todayStr() : undefined}
                 value={form.event_date}
                 onChange={(e) => setForm({ ...form, event_date: e.target.value })}
                 className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm focus:border-red-500 focus:outline-none"
@@ -570,41 +660,38 @@ export const EventsPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Pilih Team</label>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Pilih Team *</label>
               <select
+                required
+                disabled={isEditingFinishedOrPast}
                 value={form.team_id}
                 onChange={(e) => handleTeamSelect(e.target.value)}
-                className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm focus:border-red-500 focus:outline-none"
+                className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm focus:border-red-500 focus:outline-none disabled:bg-zinc-100"
               >
-                <option value="">-- Pilih Team --</option>
+                <option value="">-- Pilih Team dari Manajemen Team --</option>
                 {teams.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.name} ({t.area})
+                    {t.name} ({t.area || 'Semua Area'})
                   </option>
                 ))}
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Custom Nama Team (Opsional)</label>
-              <input
-                type="text"
-                value={form.custom_team_name}
-                onChange={(e) => setForm({ ...form, custom_team_name: e.target.value })}
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Pilih Dealer *</label>
+              <select
+                required
+                value={form.dealer_id}
+                onChange={(e) => setForm({ ...form, dealer_id: e.target.value })}
                 className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm focus:border-red-500 focus:outline-none"
-                placeholder="Isi jika menggunakan nama team khusus"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Dealer</label>
-              <input
-                type="text"
-                value={form.dealer}
-                onChange={(e) => setForm({ ...form, dealer: e.target.value })}
-                className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm focus:border-red-500 focus:outline-none"
-                placeholder="Nama Dealer Honda"
-              />
+              >
+                <option value="">-- Pilih Dealer --</option>
+                {dealers.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -630,47 +717,72 @@ export const EventsPage: React.FC = () => {
                 placeholder="Contoh: Alun-Alun Cimahi"
               />
             </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Kecamatan</label>
-                <input
-                  type="text"
-                  value={form.district}
-                  onChange={(e) => setForm({ ...form, district: e.target.value })}
-                  className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm focus:border-red-500 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">Kabupaten/Kota</label>
-                <input
-                  type="text"
-                  value={form.regency}
-                  onChange={(e) => setForm({ ...form, regency: e.target.value })}
-                  className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm focus:border-red-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">Alamat Lengkap</label>
-              <input
-                type="text"
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
-                className="w-full rounded-xl border border-zinc-200 px-3.5 py-2 text-sm focus:border-red-500 focus:outline-none"
-              />
-            </div>
           </div>
 
-          {/* Interactive Leaflet Map */}
+          {/* Interactive Leaflet Map with Reverse Geocoding */}
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Pin Lokasi GPS (Leaflet Map)</label>
+            <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Map</label>
             <LeafletMapPicker
               latitude={form.latitude}
               longitude={form.longitude}
               onChange={(lat, lng) => setForm((prev) => ({ ...prev, latitude: lat, longitude: lng }))}
+              onAddressResolved={handleAddressResolved}
             />
+          </div>
+
+          {/* Administrative Address Fields */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Provinsi *</label>
+              <input
+                type="text"
+                required
+                value={form.province}
+                onChange={(e) => setForm({ ...form, province: e.target.value })}
+                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm"
+                placeholder="Terisi otomatis dari Map / edit manual"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Kabupaten / Kota *</label>
+              <input
+                type="text"
+                required
+                value={form.regency}
+                onChange={(e) => setForm({ ...form, regency: e.target.value })}
+                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Kecamatan *</label>
+              <input
+                type="text"
+                required
+                value={form.district}
+                onChange={(e) => setForm({ ...form, district: e.target.value })}
+                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Kelurahan / Desa *</label>
+              <input
+                type="text"
+                required
+                value={form.village}
+                onChange={(e) => setForm({ ...form, village: e.target.value })}
+                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">Deskripsi Alamat Lengkap *</label>
+              <textarea
+                rows={2}
+                required
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm"
+              />
+            </div>
           </div>
 
           {/* Personnel Tagging */}
@@ -688,51 +800,55 @@ export const EventsPage: React.FC = () => {
                 >
                   <span className="font-semibold text-red-600">{p.role}</span>
                   <span className="text-zinc-800">{p.name}</span>
-                  <button
-                    type="button"
-                    onClick={() => removePersonnel(idx)}
-                    className="text-zinc-400 hover:text-red-600 ml-1"
-                  >
-                    &times;
-                  </button>
+                  {!isEditingFinishedOrPast && (
+                    <button
+                      type="button"
+                      onClick={() => removePersonnel(idx)}
+                      className="text-zinc-400 hover:text-red-600 ml-1"
+                    >
+                      &times;
+                    </button>
+                  )}
                 </span>
               ))}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
-              <input
-                type="text"
-                value={customPersonName}
-                onChange={(e) => setCustomPersonName(e.target.value)}
-                placeholder="Nama personil"
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs"
-              />
-              <select
-                value={customPersonRole}
-                onChange={(e) => setCustomPersonRole(e.target.value)}
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs"
-              >
-                {ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                value={customPersonPhone}
-                onChange={(e) => setCustomPersonPhone(e.target.value)}
-                placeholder="No. HP (opsional)"
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs"
-              />
-              <button
-                type="button"
-                onClick={addCustomPersonnel}
-                className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
-              >
-                + Tambah Personil
-              </button>
-            </div>
+            {!isEditingFinishedOrPast && (
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
+                <input
+                  type="text"
+                  value={customPersonName}
+                  onChange={(e) => setCustomPersonName(e.target.value)}
+                  placeholder="Nama personil"
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs"
+                />
+                <select
+                  value={customPersonRole}
+                  onChange={(e) => setCustomPersonRole(e.target.value)}
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs"
+                >
+                  {ROLES.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={customPersonPhone}
+                  onChange={(e) => setCustomPersonPhone(e.target.value)}
+                  placeholder="No. HP (opsional)"
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={addCustomPersonnel}
+                  className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+                >
+                  + Tambah Personil
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -777,6 +893,71 @@ export const EventsPage: React.FC = () => {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Event Detail Modal */}
+      <Modal
+        open={!!detailEvent}
+        onClose={closeDetail}
+        title={detailEvent?.name || 'Detail Event'}
+        subtitle={`${detailEvent?.event_code} • ${detailEvent?.event_date}`}
+        maxWidth="2xl"
+      >
+        {detailEvent && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3.5">
+              <div>
+                <p className="text-zinc-500">Team</p>
+                <p className="font-semibold text-zinc-900">{detailEvent.team_display_name}</p>
+              </div>
+              <div>
+                <p className="text-zinc-500">Dealer</p>
+                <p className="font-semibold text-zinc-900">{detailEvent.dealer_record?.name || detailEvent.dealer || '-'}</p>
+              </div>
+              <div>
+                <p className="text-zinc-500">Lokasi & Area</p>
+                <p className="font-semibold text-zinc-900">
+                  {detailEvent.location_name} ({detailEvent.area})
+                </p>
+              </div>
+              <div>
+                <p className="text-zinc-500">Jam Acara</p>
+                <p className="font-semibold text-zinc-900">
+                  {detailEvent.start_time || '-'} s/d {detailEvent.end_time || '-'}
+                </p>
+              </div>
+              <div className="sm:col-span-2">
+                <p className="text-zinc-500">Alamat Administratif</p>
+                <p className="font-medium text-zinc-800">
+                  {[detailEvent.village, detailEvent.district, detailEvent.regency, detailEvent.province]
+                    .filter(Boolean)
+                    .join(', ') || '-'}
+                </p>
+                <p className="text-zinc-500 mt-0.5">{detailEvent.address || '-'}</p>
+              </div>
+            </div>
+
+            {detailEvent.latitude !== null && detailEvent.longitude !== null && (
+              <LeafletMapPicker
+                latitude={detailEvent.latitude ?? null}
+                longitude={detailEvent.longitude ?? null}
+                readOnly
+                height="200px"
+              />
+            )}
+
+            <div>
+              <p className="font-semibold text-zinc-800 mb-1.5">Personil Ditugaskan ({detailEvent.personnel?.length ?? 0}):</p>
+              <div className="flex flex-wrap gap-1.5">
+                {detailEvent.personnel?.map((p, i) => (
+                  <span key={i} className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1">
+                    <b className="text-red-600">{p.role}</b> • {p.name}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </Modal>
 
       <ConfirmDialog

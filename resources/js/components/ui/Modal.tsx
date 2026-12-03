@@ -7,6 +7,7 @@ interface ModalProps {
   title: string;
   subtitle?: string;
   maxWidth?: 'md' | 'lg' | 'xl' | '2xl' | '4xl';
+  disableClose?: boolean;
   children: React.ReactNode;
 }
 
@@ -24,22 +25,40 @@ export const Modal: React.FC<ModalProps> = ({
   title,
   subtitle,
   maxWidth = '2xl',
+  disableClose = false,
   children,
 }) => {
   useEffect(() => {
+    if (!open) return;
+
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !disableClose) {
+        onClose();
+      }
     };
-    if (open) document.addEventListener('keydown', handleEsc);
-    return () => document.removeEventListener('keydown', handleEsc);
-  }, [open, onClose]);
+
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [open, onClose, disableClose]);
 
   if (!open) return null;
 
+  const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.target === e.currentTarget && !disableClose) {
+      onClose();
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/60 backdrop-blur-[2px]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/60 backdrop-blur-[2px]"
+      onMouseDown={handleBackdropClick}
+    >
       <div
         className={`w-full ${widthClasses[maxWidth]} rounded-2xl bg-white shadow-2xl border border-zinc-200 flex flex-col max-h-[90vh]`}
+        onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between px-6 py-4 border-b border-zinc-100">
@@ -49,8 +68,10 @@ export const Modal: React.FC<ModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 transition-colors"
+            onClick={() => !disableClose && onClose()}
+            disabled={disableClose}
+            aria-label="Tutup modal"
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <X className="h-4 w-4" />
           </button>
