@@ -215,7 +215,7 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
               ))}
             </div>
             {displayedEvents.length > 1 && (
-              <div className="flex justify-center gap-1" aria-label="Posisi slide event">
+              <div className="flex items-center justify-center gap-1" aria-label="Posisi slide event">
                 {displayedEvents.map((event, index) => (
                   <button
                     key={event.id}
@@ -223,10 +223,10 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
                     onClick={() => scrollToEventSlide(index)}
                     aria-label={`Tampilkan event ${index + 1} dari ${displayedEvents.length}`}
                     aria-current={activeEventSlide === index ? 'true' : undefined}
-                    className="flex h-4 w-4 items-center justify-center p-0"
+                    className="flex h-2 w-2 items-center justify-center rounded-full pt-[4.6px]"
                   >
                     <span
-                      className={`h-1.5 w-1.5 rounded-full transition-colors ${
+                      className={`block h-1.5 w-1.5 rounded-full transition-colors ${
                         activeEventSlide === index ? 'bg-red-600' : 'bg-zinc-300'
                       }`}
                     />
@@ -396,7 +396,12 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
         maxWidth="2xl"
       >
         {selectedEvent && (
-          <RoadshowEventDetails event={selectedEvent} showPersonnel={false} mapDraggable={false} />
+          <RoadshowEventDetails
+            event={selectedEvent}
+            showPersonnel={false}
+            mapDraggable={false}
+            showGoogleMapsLink
+          />
         )}
       </Modal>
     </div>

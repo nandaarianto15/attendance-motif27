@@ -1,19 +1,33 @@
 import React from 'react';
+import { MapPin } from 'lucide-react';
 import { EventCountdown } from '@/components/ui/EventCountdown';
 import { LeafletMapPicker } from '@/components/map/LeafletMapPicker';
 import { RoadshowEvent } from '@/types';
 import { formatTime } from '@/lib/format';
 
+function getGoogleMapsUrl(event: RoadshowEvent): string {
+  const query =
+    event.latitude != null && event.longitude != null
+      ? `${event.latitude},${event.longitude}`
+      : [event.location_name, event.address, event.village, event.district, event.regency, event.province]
+          .filter(Boolean)
+          .join(', ');
+
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
 interface RoadshowEventDetailsProps {
   event: RoadshowEvent;
   showPersonnel?: boolean;
   mapDraggable?: boolean;
+  showGoogleMapsLink?: boolean;
 }
 
 export const RoadshowEventDetails: React.FC<RoadshowEventDetailsProps> = ({
   event,
   showPersonnel = true,
   mapDraggable = true,
+  showGoogleMapsLink = false,
 }) => (
   <div className="space-y-4 text-xs">
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3.5">
@@ -47,11 +61,27 @@ export const RoadshowEventDetails: React.FC<RoadshowEventDetailsProps> = ({
         </div>
       </div>
       <div className="sm:col-span-2">
-        <p className="text-zinc-500">Alamat Event</p>
-        <p className="font-medium text-zinc-800">
-          {[event.village, event.district, event.regency, event.province].filter(Boolean).join(', ') || '-'}
-        </p>
-        <p className="text-zinc-500 mt-0.5">{event.address || '-'}</p>
+        <div className={showGoogleMapsLink ? 'flex items-center justify-between gap-3' : ''}>
+          <div className={showGoogleMapsLink ? 'min-w-0' : ''}>
+            <p className="text-zinc-500">Alamat Event</p>
+            <p className="font-medium text-zinc-800">
+              {[event.village, event.district, event.regency, event.province].filter(Boolean).join(', ') || '-'}
+            </p>
+            <p className="text-zinc-500 mt-0.5">{event.address || '-'}</p>
+          </div>
+          {showGoogleMapsLink && (
+            <a
+              href={getGoogleMapsUrl(event)}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Buka lokasi ${event.name} di Google Maps`}
+              title="Buka di Google Maps"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white shadow-sm transition-colors hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
+            >
+              <MapPin className="h-5 w-5" />
+            </a>
+          )}
+        </div>
       </div>
     </div>
 
