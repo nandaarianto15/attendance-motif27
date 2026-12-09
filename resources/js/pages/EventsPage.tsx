@@ -27,6 +27,7 @@ import { SkeletonTable } from '@/components/ui/Skeleton';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { EventCountdown } from '@/components/ui/EventCountdown';
 import { LeafletMapPicker, ReverseGeocodeAddress } from '@/components/map/LeafletMapPicker';
+import { RoadshowEventDetails } from '@/components/events/RoadshowEventDetails';
 import { RegionOption, SearchableRegionSelect } from '@/components/ui/SearchableRegionSelect';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import { formatTime } from '@/lib/format';
@@ -1568,68 +1569,7 @@ export const EventsPage: React.FC = () => {
         maxWidth="2xl"
       >
         {detailEvent && (
-          <div className="space-y-4 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3.5">
-              <div>
-                <p className="text-zinc-500">Team</p>
-                <p className="font-semibold text-zinc-900">{detailEvent.team_display_name}</p>
-              </div>
-              <div>
-                <p className="text-zinc-500">Dealer</p>
-                <p className="font-semibold text-zinc-900">{detailEvent.dealer_record?.name || detailEvent.dealer || '-'}</p>
-              </div>
-              <div>
-                <p className="text-zinc-500">Lokasi & Area</p>
-                <p className="font-semibold text-zinc-900">
-                  {detailEvent.location_name} ({detailEvent.area})
-                </p>
-              </div>
-              <div>
-                <p className="text-zinc-500">Jam Acara & Countdown</p>
-                <div className="flex flex-wrap items-center gap-2 mt-0.5">
-                  <p className="font-semibold text-zinc-900">
-                    {formatTime(detailEvent.start_time)} s/d {formatTime(detailEvent.end_time)}
-                  </p>
-                  <EventCountdown
-                    eventDate={detailEvent.event_date}
-                    startTime={detailEvent.start_time}
-                    endTime={detailEvent.end_time}
-                    status={detailEvent.status}
-                    showSeconds
-                  />
-                </div>
-              </div>
-              <div className="sm:col-span-2">
-                <p className="text-zinc-500">Alamat Event</p>
-                <p className="font-medium text-zinc-800">
-                  {[detailEvent.village, detailEvent.district, detailEvent.regency, detailEvent.province]
-                    .filter(Boolean)
-                    .join(', ') || '-'}
-                </p>
-                <p className="text-zinc-500 mt-0.5">{detailEvent.address || '-'}</p>
-              </div>
-            </div>
-
-            {detailEvent.latitude !== null && detailEvent.longitude !== null && (
-              <LeafletMapPicker
-                latitude={detailEvent.latitude ?? null}
-                longitude={detailEvent.longitude ?? null}
-                readOnly
-                height="200px"
-              />
-            )}
-
-            <div>
-              <p className="font-semibold text-zinc-800 mb-1.5">Personil Ditugaskan ({detailEvent.personnel?.length ?? 0}):</p>
-              <div className="flex flex-wrap gap-1.5">
-                {detailEvent.personnel?.map((p, i) => (
-                  <span key={i} className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1">
-                    <b className="text-red-600">{p.role}</b> • {p.name}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
+          <RoadshowEventDetails event={detailEvent} />
         )}
       </Modal>
 

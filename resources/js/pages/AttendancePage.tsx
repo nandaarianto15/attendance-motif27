@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import axios from 'axios';
 import { useSearchParams } from 'react-router-dom';
 import { Camera, CheckCircle2, Crosshair, Loader2, MapPin, Navigation, RefreshCw, ShieldAlert, Users, ZoomIn } from 'lucide-react';
 import api from '@/lib/api';
@@ -100,6 +101,9 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ modalOnly = fals
   const [attendances, setAttendances] = useState<Attendance[]>([]);
   const [activeAttendance, setActiveAttendance] = useState<Attendance | null>(null);
   const [assignableEvents, setAssignableEvents] = useState<RoadshowEvent[]>([]);
+  const [assignableEventsLoading, setAssignableEventsLoading] = useState(true);
+  const [assignableEventsError, setAssignableEventsError] = useState<string | null>(null);
+  const assignableEventsRequestRef = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Check-in Modal State
@@ -164,16 +168,51 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ modalOnly = fals
     });
   };
 
+  const loadAssignableEvents = async () => {
+    assignableEventsRequestRef.current?.abort();
+    const controller = new AbortController();
+    assignableEventsRequestRef.current = controller;
+    setAssignableEventsLoading(true);
+    setAssignableEventsError(null);
+
+    try {
+      const response = await api.get<{ data: RoadshowEvent[] }>('/events', {
+        params: { all: true, attendance_ready: true },
+        signal: controller.signal,
+      });
+
+      if (assignableEventsRequestRef.current !== controller) return;
+      if (!Array.isArray(response.data?.data)) {
+        throw new Error('Respons daftar event tidak valid.');
+      }
+      setAssignableEvents(response.data.data);
+    } catch (error) {
+      if (axios.isCancel(error)) return;
+      if (assignableEventsRequestRef.current !== controller) return;
+
+      setAssignableEvents([]);
+      setAssignableEventsError(
+        axios.isAxiosError<{ message?: string }>(error)
+          ? error.response?.data?.message || 'Tidak dapat memuat event Roadshow.'
+          : error instanceof Error ? error.message : 'Tidak dapat memuat event Roadshow.'
+      );
+    } finally {
+      if (assignableEventsRequestRef.current === controller) {
+        assignableEventsRequestRef.current = null;
+        setAssignableEventsLoading(false);
+      }
+    }
+  };
+
   const loadData = async () => {
     setLoading(true);
+    void loadAssignableEvents();
     try {
-      const [attRes, evRes, currentRes] = await Promise.all([
+      const [attRes, currentRes] = await Promise.all([
         api.get('/attendances'),
-        api.get('/events', { params: { all: true, attendance_ready: true } }),
         api.get('/attendances/current'),
       ]);
       setAttendances(attRes.data.data || []);
-      setAssignableEvents(evRes.data.data || []);
       setActiveAttendance(currentRes.data.data || null);
     } catch {
       showToast('error', 'Gagal Memuat', 'Tidak dapat memuat data absensi.');
@@ -184,6 +223,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ modalOnly = fals
 
   useEffect(() => {
     loadData();
+    return () => assignableEventsRequestRef.current?.abort();
   }, []);
 
   const openAttendanceModal = () => {
@@ -201,6 +241,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ modalOnly = fals
     resetCheckInForm();
     setGps(null);
     setCheckInOpen(true);
+    void loadAssignableEvents();
     captureGps(setGps);
   };
 
@@ -578,17 +619,39 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ modalOnly = fals
           </div>
 
           <div>
-            <SearchableSelect
-              label="Pilih Event Roadshow *"
-              required
-              value={selectedEventId}
-              placeholder="Cari event yang berlangsung..."
-              options={assignableEvents.map((ev) => ({
-                value: String(ev.id),
-                label: `[${ev.event_date}] ${ev.name} (${ev.team_display_name})`,
-              }))}
-              onChange={(value) => handleEventChange(value)}
-            />
+            {assignableEventsLoading ? (
+              <div role="status" className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-3 text-xs text-zinc-600">
+                <Loader2 className="h-4 w-4 animate-spin text-red-600" />
+                Memuat event Roadshow...
+              </div>
+            ) : assignableEventsError ? (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700">
+                <span>{assignableEventsError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadAssignableEvents()}
+                  className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 font-semibold text-red-700"
+                >
+                  Coba Lagi
+                </button>
+              </div>
+            ) : assignableEvents.length === 0 ? (
+              <div role="status" className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-3 text-xs text-zinc-500">
+                Belum ada event Roadshow yang dapat dipilih saat ini.
+              </div>
+            ) : (
+              <SearchableSelect
+                label="Pilih Event Roadshow *"
+                required
+                value={selectedEventId}
+                placeholder="Cari event yang berlangsung..."
+                options={assignableEvents.map((ev) => ({
+                  value: String(ev.id),
+                  label: `[${ev.event_date}] ${ev.name} (${ev.team_display_name})`,
+                }))}
+                onChange={(value) => handleEventChange(value)}
+              />
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

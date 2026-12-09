@@ -19,6 +19,7 @@ interface LeafletMapPickerProps {
   onAddressResolved?: (addr: ReverseGeocodeAddress) => void;
   onGeocodeError?: (message: string) => void;
   readOnly?: boolean;
+  mapDraggable?: boolean;
   height?: string;
 }
 
@@ -39,6 +40,7 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
   onAddressResolved,
   onGeocodeError,
   readOnly = false,
+  mapDraggable = true,
   height = '260px',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -97,7 +99,12 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
     if (!containerRef.current || mapRef.current) return;
 
     const hasCoords = latitude !== null && longitude !== null;
-    const map = L.map(containerRef.current).setView(
+    const map = L.map(containerRef.current, {
+      dragging: mapDraggable,
+      touchZoom: true,
+      scrollWheelZoom: true,
+      doubleClickZoom: true,
+    }).setView(
       hasCoords ? [latitude, longitude] : INDONESIA_CENTER,
       hasCoords ? 14 : INDONESIA_DEFAULT_ZOOM
     );
@@ -225,8 +232,17 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
       </div>
       <div
         ref={containerRef}
-        style={{ height }}
-        className="w-full rounded-xl border border-zinc-200 overflow-hidden z-0"
+        style={{
+          height,
+          ...(readOnly
+            ? mapDraggable
+              ? { touchAction: 'none', overscrollBehavior: 'contain' }
+              : { touchAction: 'pan-y' }
+            : {}),
+        }}
+        className={`w-full rounded-xl border border-zinc-200 overflow-hidden z-0 ${
+          readOnly && mapDraggable ? 'overscroll-contain' : ''
+        }`}
       />
     </div>
   );

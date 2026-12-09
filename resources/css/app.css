@@ -24,3 +24,14 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #a1a1aa;
 }
+
+@layer utilities {
+  .scrollbar-none {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+}
