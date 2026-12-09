@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
 
 class AuthController extends Controller
 {
@@ -26,13 +27,13 @@ class AuthController extends Controller
             })
             ->first();
 
-        if (!$user || !Hash::check($credentials['password'], $user->password)) {
+        if (! $user || ! Hash::check($credentials['password'], $user->password)) {
             return response()->json([
                 'message' => 'Email / Nomor HP atau password tidak valid.',
             ], 401);
         }
 
-        if (!$user->is_active) {
+        if (! $user->is_active) {
             return response()->json([
                 'message' => 'Akun Anda sedang dinonaktifkan. Hubungi Super Admin.',
             ], 403);
@@ -55,6 +56,24 @@ class AuthController extends Controller
         ]);
     }
 
+    public function updateProfile(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->getKey())],
+            'phone' => ['nullable', 'string', 'max:30', Rule::unique('users', 'phone')->ignore($user->getKey())],
+            'position' => ['nullable', 'string', 'max:60'],
+        ]);
+
+        $user->update($validated);
+
+        return response()->json([
+            'message' => 'Profil berhasil diperbarui.',
+            'user' => $this->formatUser($user->fresh('role')),
+        ]);
+    }
+
     public function changePassword(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -64,7 +83,7 @@ class AuthController extends Controller
             'password' => ['required', 'string', 'min:6', 'confirmed'],
         ]);
 
-        if (!$user->must_change_password && !Hash::check($validated['current_password'], $user->password)) {
+        if (! $user->must_change_password && ! Hash::check($validated['current_password'], $user->password)) {
             return response()->json([
                 'message' => 'Password saat ini tidak sesuai.',
             ], 422);

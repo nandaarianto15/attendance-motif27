@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
@@ -7,19 +7,24 @@ import {
   CalendarDays,
   Camera,
   ChevronRight,
+  ChevronDown,
   ClipboardCheck,
   ClipboardList,
   KeyRound,
+  Loader2,
   LayoutDashboard,
   LogOut,
   Menu,
   ShieldCheck,
+  UserRound,
   Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import api from '@/lib/api';
+import { AttendancePage } from '@/pages/AttendancePage';
+import { Modal } from '@/components/ui/Modal';
 
 const routeLabels: Record<string, string> = {
   '/': 'Dashboard',
@@ -40,8 +45,57 @@ export const AppLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [hasActiveAttendance, setHasActiveAttendance] = useState(false);
+  const [attendanceModalOpen, setAttendanceModalOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileForm, setProfileForm] = useState({ name: '', email: '', phone: '', position: '' });
+  const profileDropdownRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const openAttendanceModal = () => {
+      if (location.pathname !== '/attendance') {
+        setAttendanceModalOpen(true);
+      }
+    };
+    window.addEventListener('open-attendance-modal', openAttendanceModal);
+    return () => window.removeEventListener('open-attendance-modal', openAttendanceModal);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Node && !profileDropdownRef.current?.contains(event.target)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setProfileMenuOpen(false);
+    };
+
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [profileMenuOpen]);
+
+  useEffect(() => {
+    if (!profileModalOpen || !user) return;
+
+    setProfileForm({
+      name: user.name,
+      email: user.email,
+      phone: user.phone ?? '',
+      position: user.position ?? '',
+    });
+    setProfileError('');
+  }, [profileModalOpen, user]);
 
   // Force password change state
   const [newPassword, setNewPassword] = useState('');
@@ -106,7 +160,7 @@ export const AppLayout: React.FC = () => {
     { to: '/events', label: 'Jadwal', icon: CalendarDays, perm: 'events.view' },
     { to: '/attendance', label: 'Absensi', icon: ClipboardCheck, perm: 'attendance.view' },
     { to: '/reports', label: 'Laporan', icon: ClipboardList, perm: 'reports.view' },
-  ].filter((item) => hasPermission(item.perm));
+  ].filter((item) => hasPermission(item.perm) && !(isMember && item.to === '/events'));
 
   const currentLabel = routeLabels[location.pathname] ?? 'Dashboard';
   const renderBottomNavItem = (item: (typeof bottomNavItems)[number]) => {
@@ -117,7 +171,7 @@ export const AppLayout: React.FC = () => {
         to={item.to}
         end={item.to === '/'}
         className={({ isActive }) =>
-          `flex flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 min-w-[54px] text-[10px] font-semibold transition-colors ${
+          `flex min-h-12 min-w-[60px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[10px] font-semibold transition-colors ${
             isActive ? 'text-red-600 bg-red-50' : 'text-zinc-500 hover:text-zinc-900'
           }`
         }
@@ -153,6 +207,31 @@ export const AppLayout: React.FC = () => {
       showToast('error', 'Gagal', err.response?.data?.message || 'Minimal 6 karakter.');
     } finally {
       setChangingPass(false);
+    }
+  };
+
+  const handleProfileUpdate = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setProfileError('');
+    setSavingProfile(true);
+
+    try {
+      const response = await api.put('/auth/profile', {
+        name: profileForm.name.trim(),
+        email: profileForm.email.trim(),
+        phone: profileForm.phone.trim() || null,
+        position: profileForm.position.trim() || null,
+      });
+
+      refreshUser(response.data.user);
+      setProfileModalOpen(false);
+      showToast('success', 'Profil Diperbarui', 'Data profil Anda berhasil disimpan.');
+    } catch (err: any) {
+      const message = err.response?.data?.message || 'Tidak dapat menyimpan perubahan profil.';
+      setProfileError(message);
+      showToast('error', 'Gagal Memperbarui Profil', message);
+    } finally {
+      setSavingProfile(false);
     }
   };
 
@@ -241,7 +320,7 @@ export const AppLayout: React.FC = () => {
       {/* Independent Scrolling Main Content */}
       <div className="flex-1 h-screen overflow-y-auto flex flex-col min-w-0">
         <header className="sticky top-0 z-30 h-16 shrink-0 bg-white/90 backdrop-blur border-b border-zinc-200 px-4 sm:px-6 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             {!isMember && (
               <button
                 onClick={() => setSidebarOpen(true)}
@@ -251,16 +330,19 @@ export const AppLayout: React.FC = () => {
                 <Menu className="h-5 w-5" />
               </button>
             )}
-            <nav className="flex items-center gap-1.5 text-xs text-zinc-500">
-              <Link to="/" className="hover:text-zinc-900 font-medium">
+            <nav
+              aria-label="Breadcrumb"
+              className="flex min-w-0 items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs text-zinc-500"
+            >
+              <Link to="/" className="shrink-0 font-medium hover:text-zinc-900">
                 Roadshow
               </Link>
-              <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
-              <span className="font-semibold text-zinc-900">{currentLabel}</span>
+              <ChevronRight className="h-3 w-3 shrink-0 text-zinc-400 sm:h-3.5 sm:w-3.5" />
+              <span className="min-w-0 truncate font-semibold text-zinc-900">{currentLabel}</span>
             </nav>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <Link
               to="/notifications"
               className="relative rounded-xl border border-zinc-200 bg-white p-2 text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 transition-colors"
@@ -273,6 +355,57 @@ export const AppLayout: React.FC = () => {
                 </span>
               )}
             </Link>
+            <div className="relative" ref={profileDropdownRef}>
+              <button
+                type="button"
+                onClick={() => setProfileMenuOpen((open) => !open)}
+                aria-label="Menu profil"
+                aria-haspopup="menu"
+                aria-expanded={profileMenuOpen}
+                className="rounded-xl border border-zinc-200 bg-white p-2 text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 transition-colors sm:hidden"
+              >
+                <UserRound className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setProfileMenuOpen((open) => !open)}
+                aria-haspopup="menu"
+                aria-expanded={profileMenuOpen}
+                className="hidden items-center gap-2 rounded-xl border border-transparent py-1 pl-2 pr-1 text-left hover:border-zinc-200 hover:bg-zinc-50 sm:flex"
+              >
+                <div className="h-8 w-8 rounded-full bg-orange-100 text-orange-700 font-bold text-xs flex items-center justify-center">
+                  {user?.name?.charAt(0).toUpperCase() ?? 'U'}
+                </div>
+                <div className="leading-tight">
+                  <p className="text-xs font-semibold text-zinc-900">{user?.name}</p>
+                  <p className="text-[11px] text-zinc-500">{user?.role?.display_name}</p>
+                </div>
+                <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+              </button>
+              {profileMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full z-[60] mt-2 w-52 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-xl"
+                >
+                  <div className="border-b border-zinc-100 px-3 py-2 sm:hidden">
+                    <p className="truncate text-xs font-semibold text-zinc-900">{user?.name}</p>
+                    <p className="truncate text-[11px] text-zinc-500">{user?.email}</p>
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      setProfileModalOpen(true);
+                    }}
+                    className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-zinc-700 hover:bg-zinc-50"
+                  >
+                    <UserRound className="h-4 w-4 text-zinc-500" />
+                    Edit Profil
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               onClick={handleLogout}
@@ -281,15 +414,6 @@ export const AppLayout: React.FC = () => {
             >
               <LogOut className="h-4 w-4" />
             </button>
-            <div className="hidden sm:flex items-center gap-2.5 pl-3 border-l border-zinc-200">
-              <div className="h-8 w-8 rounded-full bg-orange-100 text-orange-700 font-bold text-xs flex items-center justify-center">
-                {user?.name?.charAt(0).toUpperCase() ?? 'U'}
-              </div>
-              <div className="leading-tight">
-                <p className="text-xs font-semibold text-zinc-900">{user?.name}</p>
-                <p className="text-[11px] text-zinc-500">{user?.role?.display_name}</p>
-              </div>
-            </div>
           </div>
         </header>
 
@@ -304,21 +428,123 @@ export const AppLayout: React.FC = () => {
         className="fixed bottom-3 left-1/2 z-40 w-[calc(100%-1rem)] max-w-lg -translate-x-1/2 rounded-2xl border border-zinc-200 bg-white/95 px-2 py-1.5 shadow-lg shadow-zinc-900/10 backdrop-blur lg:hidden"
       >
         <div className="mx-auto flex items-center justify-around">
-          {bottomNavItems.slice(0, 2).map(renderBottomNavItem)}
-          {hasPermission('attendance.view') && (
-            <button
-              type="button"
-              onClick={() => navigate('/attendance?open=1')}
-              aria-label={hasActiveAttendance ? 'Buka check-out absensi' : 'Buka check-in absensi'}
-              className="relative -mt-7 flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-red-600 text-white shadow-lg shadow-red-600/30 transition-transform active:scale-95"
-            >
-              <Camera className="h-5 w-5" />
-              {hasActiveAttendance && <span className="absolute right-0 top-0 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-white" />}
-            </button>
+          {bottomNavItems.slice(0, isMember ? 1 : 2).map(renderBottomNavItem)}
+          {hasPermission('attendance.submit') && (
+            <div className={`flex shrink-0 flex-col items-center gap-0.5 ${isMember ? '-mt-5 h-[62px]' : ''}`}>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event('open-attendance-modal'))}
+                aria-label={hasActiveAttendance ? 'Buka modal check-out absensi' : 'Buka modal check-in absensi'}
+                className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-red-600 text-white shadow-lg shadow-red-600/30 transition-transform active:scale-95"
+              >
+                <Camera className="h-6 w-6" />
+                {hasActiveAttendance && <span className="absolute right-0 top-0 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-white" />}
+              </button>
+            </div>
           )}
-          {bottomNavItems.slice(2).map(renderBottomNavItem)}
+          {bottomNavItems.slice(isMember ? 1 : 2).map(renderBottomNavItem)}
         </div>
       </nav>
+
+      {attendanceModalOpen && (
+        <AttendancePage modalOnly onDismiss={() => setAttendanceModalOpen(false)} />
+      )}
+
+      <Modal
+        open={profileModalOpen}
+        onClose={() => {
+          if (!savingProfile) setProfileModalOpen(false);
+        }}
+        title="Edit Profil"
+        subtitle="Perbarui informasi akun Anda."
+        maxWidth="lg"
+        disableClose={savingProfile}
+      >
+        <form onSubmit={handleProfileUpdate} className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="profile-name" className="mb-1 block text-xs font-semibold text-zinc-700">
+                Nama Lengkap
+              </label>
+              <input
+                id="profile-name"
+                type="text"
+                required
+                maxLength={150}
+                autoComplete="name"
+                value={profileForm.name}
+                onChange={(event) => setProfileForm({ ...profileForm, name: event.target.value })}
+                className="w-full rounded-xl border border-zinc-200 px-3.5 py-2.5 text-sm focus:border-red-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="profile-email" className="mb-1 block text-xs font-semibold text-zinc-700">
+                Email
+              </label>
+              <input
+                id="profile-email"
+                type="email"
+                required
+                maxLength={255}
+                autoComplete="email"
+                value={profileForm.email}
+                onChange={(event) => setProfileForm({ ...profileForm, email: event.target.value })}
+                className="w-full rounded-xl border border-zinc-200 px-3.5 py-2.5 text-sm focus:border-red-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="profile-phone" className="mb-1 block text-xs font-semibold text-zinc-700">
+                Nomor Telepon
+              </label>
+              <input
+                id="profile-phone"
+                type="tel"
+                maxLength={30}
+                autoComplete="tel"
+                value={profileForm.phone}
+                onChange={(event) => setProfileForm({ ...profileForm, phone: event.target.value })}
+                className="w-full rounded-xl border border-zinc-200 px-3.5 py-2.5 text-sm focus:border-red-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="profile-position" className="mb-1 block text-xs font-semibold text-zinc-700">
+                Posisi
+              </label>
+              <input
+                id="profile-position"
+                type="text"
+                maxLength={60}
+                value={profileForm.position}
+                onChange={(event) => setProfileForm({ ...profileForm, position: event.target.value })}
+                className="w-full rounded-xl border border-zinc-200 px-3.5 py-2.5 text-sm focus:border-red-500 focus:outline-none"
+              />
+            </div>
+          </div>
+          {profileError && (
+            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {profileError}
+            </p>
+          )}
+          <div className="flex flex-col-reverse gap-2 border-t border-zinc-100 pt-4 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(false)}
+              disabled={savingProfile}
+              className="min-h-11 rounded-xl border border-zinc-200 px-4 py-2 text-sm font-semibold text-zinc-700 disabled:opacity-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {savingProfile && <Loader2 className="h-4 w-4 animate-spin" />}
+              {savingProfile ? 'Menyimpan...' : 'Simpan Profil'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Mandatory First-Login Password Change Modal */}
       {user?.must_change_password && (

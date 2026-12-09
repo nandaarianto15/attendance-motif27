@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import {
   CalendarDays,
   Camera,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Attendance, ActivityReport, RoadshowEvent, Team, User } from '@/types';
 import { EventCountdown } from '@/components/ui/EventCountdown';
+import { Modal } from '@/components/ui/Modal';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { formatClockTime, formatTime } from '@/lib/format';
 
@@ -49,8 +50,9 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
   statPeriod,
   onStatPeriodChange,
 }) => {
-  const navigate = useNavigate();
   const [now, setNow] = useState(() => new Date());
+  const [eventsModalOpen, setEventsModalOpen] = useState(false);
+  const [selectedEvent, setSelectedEvent] = useState<RoadshowEvent | null>(null);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -65,16 +67,56 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
     year: 'numeric',
   });
   const formattedTime = formatClockTime(now);
-
   const activeCheckIn = memberSummary.current_attendance;
+  const displayedEvents = upcomingEvents.slice(0, 5);
+  const openAttendanceModal = () => window.dispatchEvent(new Event('open-attendance-modal'));
+
+  const renderEventCard = (event: RoadshowEvent, showDetailsButton = false) => (
+    <div
+      key={event.id}
+      className="rounded-xl border border-zinc-100 bg-zinc-50/70 p-3 flex items-start justify-between gap-2.5"
+    >
+      <div className="min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-[11px] font-semibold text-red-600">{event.event_date}</span>
+          <EventCountdown
+            eventDate={event.event_date}
+            startTime={event.start_time}
+            endTime={event.end_time}
+            status={event.status}
+            showSeconds
+          />
+        </div>
+        <p className="text-xs font-bold text-zinc-900 mt-1">{event.name}</p>
+        <p className="text-[11px] text-zinc-500 flex items-center gap-1 mt-0.5">
+          <MapPin className="h-3 w-3 text-zinc-400 shrink-0" />
+          <span>{event.location_name}</span>
+        </p>
+        {showDetailsButton && (
+          <p className="mt-1 text-[11px] text-zinc-500">
+            {event.start_time || '--:--'} – {event.end_time || '--:--'} · {event.team_display_name}
+          </p>
+        )}
+      </div>
+      {showDetailsButton && (
+        <button
+          type="button"
+          onClick={() => setSelectedEvent(event)}
+          aria-label={`Lihat detail ${event.name}`}
+          className="shrink-0 rounded-lg border border-zinc-200 bg-white p-2 text-zinc-700"
+        >
+          <Eye className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <div className="space-y-4">
-      {/* Greeting & Live Clock Card */}
       <div className="rounded-2xl bg-zinc-900 text-white p-5 relative overflow-hidden shadow-md">
         <div className="absolute -right-10 -top-10 h-32 w-32 rounded-full bg-red-600/25 blur-2xl" />
-        <div className="relative flex flex-row items-start justify-between gap-3">
-          <div>
+        <div className="relative flex items-start justify-between gap-3">
+          <div className="min-w-0">
             <p className="text-xs font-medium text-orange-400">{formattedDate}</p>
             <h1 className="text-lg sm:text-xl font-bold mt-0.5">
               {greeting}, {user.name}
@@ -83,48 +125,12 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
               {user.role?.display_name || 'Member'} {user.position ? `• ${user.position}` : ''}
             </p>
           </div>
-          <div className="inline-flex shrink-0 items-center rounded-xl border border-zinc-700 bg-zinc-800/90 px-3.5 py-2 font-mono text-sm font-bold text-orange-300">
+          <div className="inline-flex shrink-0 items-center rounded-xl border border-zinc-700 bg-zinc-800/90 px-3 py-2 font-mono text-sm font-bold text-orange-300">
             {formattedTime}
           </div>
         </div>
-
-        {/* Primary Check-In / Check-Out CTA */}
-        <div className="relative mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={() => navigate('/attendance?open=1')}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.99] px-4 py-3 text-sm font-bold text-white shadow-lg shadow-red-600/25 transition-all"
-          >
-            <Camera className="h-4 w-4" />
-            {activeCheckIn ? 'Lanjutkan Check-Out' : 'Check-In Absensi'}
-          </button>
-          <Link
-            to="/reports"
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 px-4 py-3 text-xs font-semibold text-white transition-colors"
-          >
-            <ClipboardList className="h-4 w-4 text-orange-400" />
-            Laporan Saya
-          </Link>
-        </div>
       </div>
 
-      <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
-        <h2 className="text-sm font-bold text-zinc-900">Team Saya</h2>
-        {memberSummary.teams.length === 0 ? (
-          <p className="mt-2 text-xs text-zinc-500">Akun Anda belum tergabung dalam team.</p>
-        ) : (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {memberSummary.teams.map((team) => (
-              <div key={team.id} className="rounded-xl border border-red-100 bg-red-50/60 px-3 py-2">
-                <p className="text-xs font-semibold text-zinc-900">{team.name}</p>
-                {team.area && <p className="mt-0.5 text-[11px] text-zinc-500">{team.area}</p>}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Attendance Summary + Weekly / Monthly / Yearly Filter */}
       <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-3 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-zinc-900">Ringkasan Kehadiran</h2>
@@ -170,113 +176,169 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
         </div>
       </div>
 
-      {/* Upcoming Assigned Events */}
-      <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-3 shadow-xs">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
-            <CalendarDays className="h-4 w-4 text-red-600" />
-            Jadwal Event Mendatang
-          </h2>
-          <Link to="/events" className="text-xs font-semibold text-red-600">
-            Lihat Semua
-          </Link>
-        </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={openAttendanceModal}
+          className="min-h-16 w-full inline-flex items-center justify-center gap-3 rounded-2xl bg-red-600 hover:bg-red-700 active:scale-[0.99] px-5 py-4 text-base font-bold text-white shadow-lg shadow-red-600/25 transition-all"
+        >
+          <Camera className="h-6 w-6" />
+          {activeCheckIn ? 'Check-Out Sekarang' : 'Check-In Sekarang'}
+        </button>
+        <Link
+          to="/reports"
+          className="min-h-16 w-full inline-flex items-center justify-center gap-3 rounded-2xl border border-zinc-200 bg-white px-5 py-4 text-sm font-bold text-zinc-800 shadow-xs"
+        >
+          <ClipboardList className="h-5 w-5 text-orange-500" />
+          Buka Laporan Saya
+        </Link>
+      </div>
 
-        {upcomingEvents.length === 0 ? (
-          <p className="text-xs text-zinc-500 py-3 text-center">Belum ada jadwal event yang ditugaskan.</p>
+      <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
+        <h2 className="text-sm font-bold text-zinc-900">Team Saya</h2>
+        {memberSummary.teams.length === 0 ? (
+          <p className="mt-2 text-xs text-zinc-500">Akun Anda belum tergabung dalam team.</p>
         ) : (
-          <div className="space-y-2.5">
-            {upcomingEvents.map((ev) => (
-              <div
-                key={ev.id}
-                className="rounded-xl border border-zinc-100 bg-zinc-50/70 p-3 flex items-start justify-between gap-2.5"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[11px] font-semibold text-red-600">{ev.event_date}</span>
-                    <EventCountdown
-                      eventDate={ev.event_date}
-                      startTime={ev.start_time}
-                      endTime={ev.end_time}
-                      status={ev.status}
-                      showSeconds
-                    />
-                  </div>
-                  <p className="text-xs font-bold text-zinc-900 mt-1 truncate">{ev.name}</p>
-                  <p className="text-[11px] text-zinc-500 flex items-center gap-1 mt-0.5 truncate">
-                    <MapPin className="h-3 w-3 text-zinc-400 shrink-0" />
-                    <span className="truncate">{ev.location_name}</span>
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => navigate(`/events?detail=${ev.id}`)}
-                  className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-zinc-700"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                </button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {memberSummary.teams.map((team) => (
+              <div key={team.id} className="rounded-xl border border-red-100 bg-red-50/60 px-3 py-2">
+                <p className="text-xs font-semibold text-zinc-900">{team.name}</p>
+                {team.area && <p className="mt-0.5 text-[11px] text-zinc-500">{team.area}</p>}
               </div>
             ))}
           </div>
         )}
       </div>
 
-      {/* Own Attendance & Own Reports History */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-2.5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
-              <LogIn className="h-4 w-4 text-orange-600" />
-              Riwayat Absensi Saya
-            </h2>
-            <Link to="/attendance" className="text-xs font-semibold text-red-600">
-              Detail
-            </Link>
-          </div>
-          {memberSummary.recent_attendances.length === 0 ? (
-            <p className="text-xs text-zinc-500 py-3 text-center">Belum ada riwayat absensi pribadi.</p>
-          ) : (
-            <div className="space-y-2">
-              {memberSummary.recent_attendances.map((att) => (
-                <div key={att.id} className="flex items-center justify-between rounded-xl border border-zinc-100 p-2.5 text-xs">
-                  <div className="min-w-0">
-                    <p className="font-semibold text-zinc-900 truncate">{att.event?.name || att.location_name}</p>
-                    <p className="text-[11px] text-zinc-500">{att.attendance_date}</p>
-                  </div>
-                  <StatusBadge status={att.status} />
-                </div>
-              ))}
-            </div>
-          )}
+      <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-3 shadow-xs">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
+            <CalendarDays className="h-4 w-4 text-red-600" />
+            Jadwal Event Mendatang
+          </h2>
+          <button
+            type="button"
+            onClick={() => setEventsModalOpen(true)}
+            className="min-h-10 rounded-lg px-2 text-xs font-semibold text-red-600"
+          >
+            Lihat Semua
+          </button>
         </div>
 
-        <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-2.5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
-              <ClipboardList className="h-4 w-4 text-emerald-600" />
-              Laporan Saya
-            </h2>
-            <Link to="/reports" className="text-xs font-semibold text-red-600">
-              Detail
-            </Link>
-          </div>
-          {memberSummary.recent_reports.length === 0 ? (
-            <p className="text-xs text-zinc-500 py-3 text-center">Belum ada laporan Motif27 pribadi.</p>
-          ) : (
-            <div className="space-y-2">
-              {memberSummary.recent_reports.map((rep) => (
-                <div key={rep.id} className="flex items-center justify-between rounded-xl border border-zinc-100 p-2.5 text-xs">
-                  <div className="min-w-0">
-                    <p className="font-semibold text-zinc-900 truncate">{rep.event_name}</p>
-                    <p className="text-[11px] text-zinc-500">{rep.report_date}</p>
-                  </div>
-                  <StatusBadge status={rep.status} />
+        {displayedEvents.length === 0 ? (
+          <p className="text-xs text-zinc-500 py-3 text-center">Belum ada jadwal event yang ditugaskan.</p>
+        ) : (
+          <div className="space-y-2.5">
+            {displayedEvents.map((event) => (
+              <div key={event.id} className="rounded-xl border border-zinc-100 bg-zinc-50/70 p-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[11px] font-semibold text-red-600">{event.event_date}</span>
+                  <EventCountdown
+                    eventDate={event.event_date}
+                    startTime={event.start_time}
+                    endTime={event.end_time}
+                    status={event.status}
+                    showSeconds
+                  />
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
+                <p className="text-xs font-bold text-zinc-900 mt-1">{event.name}</p>
+                <p className="text-[11px] text-zinc-500 flex items-center gap-1 mt-0.5">
+                  <MapPin className="h-3 w-3 text-zinc-400 shrink-0" />
+                  <span>{event.location_name}</span>
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
+
+      <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-2.5 shadow-xs">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
+            <LogIn className="h-4 w-4 text-orange-600" />
+            Riwayat Absensi Saya
+          </h2>
+          <Link to="/attendance" className="min-h-10 inline-flex items-center px-2 text-xs font-semibold text-red-600">
+            Detail
+          </Link>
+        </div>
+        {memberSummary.recent_attendances.length === 0 ? (
+          <p className="text-xs text-zinc-500 py-3 text-center">Belum ada riwayat absensi pribadi.</p>
+        ) : (
+          <div className="space-y-2">
+            {memberSummary.recent_attendances.slice(0, 5).map((attendance) => (
+              <div key={attendance.id} className="flex items-center justify-between rounded-xl border border-zinc-100 p-2.5 text-xs">
+                <div className="min-w-0">
+                  <p className="font-semibold text-zinc-900 truncate">{attendance.event?.name || attendance.location_name}</p>
+                  <p className="text-[11px] text-zinc-500">{attendance.attendance_date} · {formatTime(attendance.check_in_at)}</p>
+                </div>
+                <StatusBadge status={attendance.status} />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-2.5 shadow-xs">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-zinc-900 flex items-center gap-1.5">
+            <ClipboardList className="h-4 w-4 text-emerald-600" />
+            Laporan Saya
+          </h2>
+          <Link to="/reports" className="min-h-10 inline-flex items-center px-2 text-xs font-semibold text-red-600">
+            Semua
+          </Link>
+        </div>
+        {memberSummary.recent_reports.length === 0 ? (
+          <p className="text-xs text-zinc-500 py-3 text-center">Belum ada laporan Motif27 pribadi.</p>
+        ) : (
+          <div className="space-y-2">
+            {memberSummary.recent_reports.slice(0, 5).map((report) => (
+              <div key={report.id} className="flex items-center justify-between rounded-xl border border-zinc-100 p-2.5 text-xs">
+                <div className="min-w-0">
+                  <p className="font-semibold text-zinc-900 truncate">{report.event_name}</p>
+                  <p className="text-[11px] text-zinc-500">{report.report_date}</p>
+                </div>
+                <StatusBadge status={report.status} />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <Modal
+        open={eventsModalOpen}
+        onClose={() => setEventsModalOpen(false)}
+        title="Jadwal Event Mendatang"
+        subtitle="Semua jadwal event yang ditugaskan kepada Anda."
+        maxWidth="xl"
+      >
+        {upcomingEvents.length === 0 ? (
+          <p className="py-6 text-center text-sm text-zinc-500">Belum ada jadwal event yang ditugaskan.</p>
+        ) : (
+          <div className="space-y-2.5">
+            {upcomingEvents.map((event) => renderEventCard(event, true))}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={selectedEvent !== null}
+        onClose={() => setSelectedEvent(null)}
+        title={selectedEvent?.name || 'Detail Event'}
+        subtitle={selectedEvent?.event_date}
+        maxWidth="md"
+      >
+        {selectedEvent && (
+          <div className="space-y-3 text-sm">
+            <p><span className="font-semibold">Waktu:</span> {selectedEvent.start_time || '--:--'} – {selectedEvent.end_time || '--:--'}</p>
+            <p><span className="font-semibold">Lokasi:</span> {selectedEvent.location_name}</p>
+            <p><span className="font-semibold">Team:</span> {selectedEvent.team_display_name}</p>
+            <p><span className="font-semibold">Dealer:</span> {selectedEvent.dealer_record?.name || selectedEvent.dealer || '-'}</p>
+            {selectedEvent.address && <p><span className="font-semibold">Alamat:</span> {selectedEvent.address}</p>}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Camera, CheckCircle2, Crosshair, MapPin, Navigation, RefreshCw, ShieldAlert, Users, ZoomIn } from 'lucide-react';
+import { Camera, CheckCircle2, Crosshair, Loader2, MapPin, Navigation, RefreshCw, ShieldAlert, Users, ZoomIn } from 'lucide-react';
 import api from '@/lib/api';
 import { Attendance, AttendanceMember, RoadshowEvent } from '@/types';
 import { useAuth } from '@/context/AuthContext';
@@ -19,6 +19,11 @@ interface MemberStatus {
   name: string;
   role: string;
   checked_in: boolean;
+}
+
+interface AttendancePageProps {
+  modalOnly?: boolean;
+  onDismiss?: () => void;
 }
 
 const GpsMapCameraPhoto: React.FC<{
@@ -83,11 +88,12 @@ const GpsMapCameraPhoto: React.FC<{
   );
 };
 
-export const AttendancePage: React.FC = () => {
+export const AttendancePage: React.FC<AttendancePageProps> = ({ modalOnly = false, onDismiss }) => {
   const { user, hasPermission, hasRole } = useAuth();
   const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const openedFromUrl = useRef(false);
+  const openedFromModal = useRef(false);
 
   const canTagMembers = hasRole('super_admin', 'admin', 'pic');
 
@@ -199,6 +205,14 @@ export const AttendancePage: React.FC = () => {
   };
 
   useEffect(() => {
+    if (modalOnly) return;
+
+    const handleOpenAttendanceModal = () => openAttendanceModal();
+    window.addEventListener('open-attendance-modal', handleOpenAttendanceModal);
+    return () => window.removeEventListener('open-attendance-modal', handleOpenAttendanceModal);
+  }, [modalOnly, activeAttendance, checkOutPreview, photoPreview]);
+
+  useEffect(() => {
     if (searchParams.get('open') !== '1') {
       openedFromUrl.current = false;
       return;
@@ -211,6 +225,23 @@ export const AttendancePage: React.FC = () => {
     nextParams.delete('open');
     setSearchParams(nextParams, { replace: true });
   }, [searchParams, loading, activeAttendance]);
+
+  useEffect(() => {
+    if (!modalOnly || loading || openedFromModal.current) return;
+
+    openedFromModal.current = true;
+    openAttendanceModal();
+  }, [modalOnly, loading, activeAttendance]);
+
+  const closeCheckInModal = () => {
+    setCheckInOpen(false);
+    if (modalOnly) onDismiss?.();
+  };
+
+  const closeCheckOutModal = () => {
+    setCheckOutTarget(null);
+    if (modalOnly) onDismiss?.();
+  };
 
   const resetCheckInForm = () => {
     if (photoPreview) URL.revokeObjectURL(photoPreview);
@@ -346,6 +377,7 @@ export const AttendancePage: React.FC = () => {
       setCheckInOpen(false);
       resetCheckInForm();
       loadData();
+      if (modalOnly) onDismiss?.();
     } catch (err: any) {
       showToast('error', 'Check-In Gagal', err.response?.data?.message || 'Terjadi kesalahan saat check-in.');
     } finally {
@@ -381,6 +413,7 @@ export const AttendancePage: React.FC = () => {
       setCheckOutPreview(null);
       setCheckOutNotes('');
       loadData();
+      if (modalOnly) onDismiss?.();
     } catch (err: any) {
       showToast('error', 'Check-Out Gagal', err.response?.data?.message || 'Terjadi kesalahan.');
     } finally {
@@ -389,7 +422,8 @@ export const AttendancePage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
+    <>
+      <div className={modalOnly ? 'hidden' : 'space-y-5'}>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-zinc-900">Absensi Lapangan</h1>
@@ -514,10 +548,24 @@ export const AttendancePage: React.FC = () => {
         </div>
       )}
 
+      </div>
+
+      <Modal
+        open={modalOnly && loading}
+        onClose={() => onDismiss?.()}
+        title="Menyiapkan Absensi"
+        maxWidth="md"
+      >
+        <div role="status" className="flex items-center justify-center gap-3 py-5 text-sm text-zinc-600">
+          <Loader2 className="h-5 w-5 animate-spin text-red-600" />
+          Memuat status absensi Anda...
+        </div>
+      </Modal>
+
       {/* Check-In Modal */}
       <Modal
         open={checkInOpen}
-        onClose={() => setCheckInOpen(false)}
+        onClose={closeCheckInModal}
         disableClose={cameraMode !== null || submitting}
         title="Check-In Absensi Roadshow"
         subtitle="Nama personil otomatis mengikuti akun login dan foto diambil langsung dari kamera."
@@ -726,7 +774,7 @@ export const AttendancePage: React.FC = () => {
           <div className="flex justify-end gap-2 pt-2 border-t border-zinc-100">
             <button
               type="button"
-              onClick={() => setCheckInOpen(false)}
+              onClick={closeCheckInModal}
               disabled={submitting}
               className="rounded-xl border border-zinc-200 px-4 py-2 text-xs font-semibold text-zinc-700 disabled:opacity-50"
             >
@@ -746,7 +794,7 @@ export const AttendancePage: React.FC = () => {
       {/* Check-Out Modal */}
       <Modal
         open={!!checkOutTarget}
-        onClose={() => setCheckOutTarget(null)}
+        onClose={closeCheckOutModal}
         disableClose={cameraMode !== null || submitting}
         title="Check-Out Absensi"
         subtitle={checkOutTarget?.event?.name || checkOutTarget?.location_name}
@@ -828,7 +876,7 @@ export const AttendancePage: React.FC = () => {
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setCheckOutTarget(null)}
+              onClick={closeCheckOutModal}
               disabled={submitting}
               className="rounded-xl border border-zinc-200 px-4 py-2 text-xs font-semibold disabled:opacity-50"
             >
@@ -961,6 +1009,6 @@ export const AttendancePage: React.FC = () => {
         overlay={lightboxData?.overlay}
         onClose={() => setLightboxData(null)}
       />
-    </div>
+    </>
   );
 };

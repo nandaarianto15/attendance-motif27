@@ -74,6 +74,7 @@ export const DashboardPage: React.FC = () => {
   const { user, hasRole } = useAuth();
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [attendanceRefresh, setAttendanceRefresh] = useState(0);
   const [statPeriod, setStatPeriod] = useState<StatPeriod>('monthly');
   const [performancePeriod, setPerformancePeriod] = useState<'daily' | 'weekly' | 'monthly'>('monthly');
   const [activeMetrics, setActiveMetrics] = useState<MetricKey[]>(
@@ -83,11 +84,17 @@ export const DashboardPage: React.FC = () => {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
   useEffect(() => {
+    const refreshAttendanceSummary = () => setAttendanceRefresh((current) => current + 1);
+    window.addEventListener('attendance-status-changed', refreshAttendanceSummary);
+    return () => window.removeEventListener('attendance-status-changed', refreshAttendanceSummary);
+  }, []);
+
+  useEffect(() => {
     api
       .get('/dashboard', { params: { stat_period: statPeriod, period: performancePeriod } })
       .then((res) => setData(res.data))
       .finally(() => setLoading(false));
-  }, [statPeriod, performancePeriod]);
+  }, [statPeriod, performancePeriod, attendanceRefresh]);
 
   if (loading) {
     return (
