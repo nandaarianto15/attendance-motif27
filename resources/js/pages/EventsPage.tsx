@@ -960,11 +960,11 @@ export const EventsPage: React.FC = () => {
                         {ev.area}
                         {ev.district ? ` • Kec. ${ev.district}` : ''}
                       </p>
-                      {ev.latitude && ev.longitude && (
+                      {/* {ev.latitude && ev.longitude && (
                         <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 font-medium mt-0.5">
                           <MapPin className="h-3 w-3" /> GPS Terpasang
                         </span>
-                      )}
+                      )} */}
                     </td>
                     <td className="px-4 py-3.5">
                       <StatusBadge status={ev.status} />
